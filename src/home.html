@@ -1,0 +1,988 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: https://www.youtube.com https://x.com https://www.tiktok.com https://www.instagram.com https://static.cdninstagram.com https://open.spotify.com https://www.twitch.tv https://www.google.com https://s.ytimg.com; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="/airspace.png">
+<title>New tab · Airspace</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;--bg:#1c1e1d;--card:#292c2a;--text:#f5f6f5;--soft:#b5bdb8;--edge:#ffffff16;--accent:#83dac2;color-scheme:dark;
+  background:var(--bg);color:var(--text);font:15px/1.45 "Segoe UI Variable","Segoe UI",sans-serif}
+body.light{--bg:#f1f4f2;--card:#fff;--text:#232a26;--soft:#58645e;--edge:#1b342118;color-scheme:light}
+button,select,a{font:inherit;color:inherit;background:none;border:0;cursor:pointer;border-radius:12px;padding:10px 15px;text-decoration:none}
+button:hover,a:hover,select{background:var(--edge)}
+select{min-width:154px;padding:8px 11px}
+option{background:var(--card)}
+button:focus-visible,a:focus-visible,select:focus-visible{outline:2px solid var(--accent)}
+h1,h2,p{margin:0}
+h1{font-size:clamp(28px,4vw,40px);font-weight:600;letter-spacing:-1.3px;line-height:1.15}
+h2{font-size:19px;font-weight:600;margin:26px 0 10px}
+p{color:var(--soft);margin:10px 0 20px}
+#scene,#shade{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+#shade{background:linear-gradient(#0003,transparent 70%,#0005),radial-gradient(ellipse at 50% 34%,#14251f42,transparent 60%);z-index:-1}
+#home{display:grid;justify-items:center;align-content:center;min-height:94vh;padding-bottom:17vh;color:white;text-shadow:0 2px 30px #12221166}
+time{font-size:clamp(64px,15vh,138px);letter-spacing:-.06em;font-weight:400;line-height:1.2}
+#date{font-size:clamp(16px,2.7vh,24px);font-weight:500}
+.plain #home{color:var(--text);text-shadow:none}
+#customize{position:fixed;bottom:22px;right:24px;width:40px;height:40px;padding:0;display:grid;place-items:center;background:#131a175e;color:white;backdrop-filter:blur(24px);border:1px solid #ffffff38;border-radius:50%;transition:background .18s ease,transform .18s ease}
+#customize:hover{background:#131a17a6;transform:translateY(-1px)}
+#customize:active{transform:scale(.94)}
+dialog{width:min(420px,95vw);padding:24px;background:var(--card);color:var(--text);border:1px solid var(--edge);border-radius:24px}
+dialog::backdrop{background:#1116}
+dialog h2{margin:0 0 18px}
+.panel{background:var(--card);border:1px solid var(--edge);border-radius:18px;padding:5px 20px}
+label,.row{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:61px}
+label+label{border-top:1px solid var(--edge)}
+#settings{display:grid;grid-template-columns:205px 1fr;gap:5vw;max-width:1060px;padding:7vh 4vw;margin:auto}
+nav{display:flex;flex-direction:column;gap:5px;align-self:start;position:sticky;top:24px}
+nav strong{font-size:20px;padding:0 14px 20px}
+nav a.active{background:var(--edge);color:var(--accent)}
+#settings section{padding-bottom:40px}
+#settings .panel a{color:var(--accent)}
+#setup{min-height:100vh;display:grid;place-items:center;padding:24px}
+#setup article{background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(30px);border:1px solid var(--edge);padding:clamp(24px,4vw,45px);border-radius:30px;width:min(500px,92vw);box-shadow:0 20px 90px #101b152e}
+.primary{background:var(--accent);color:var(--bg);font-weight:600}
+.primary:hover{background:var(--accent);filter:brightness(1.08)}
+#setup .row{margin-top:18px}
+.brand{color:var(--accent);display:flex;gap:10px;align-items:center;font-size:18px;font-weight:600;margin-bottom:24px}
+.brand small{margin-left:auto;color:var(--soft);font-weight:400}
+.brand svg{width:30px}
+#status{font-size:13px;color:var(--soft)}
+[hidden]{display:none!important}
+@media(max-width:720px){#settings{display:block}nav{position:static;flex-direction:row;flex-wrap:wrap;margin-bottom:22px}nav strong{display:none}label{font-size:14px}select{min-width:120px}}
+.gallery{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:10px 0}
+.gallery button{padding:0;overflow:hidden;background:var(--edge);aspect-ratio:1.32}
+.gallery img{width:100%;height:100%;object-fit:cover;transition:transform .2s}
+.gallery button:hover img{transform:scale(1.07)}
+.gallery button[aria-pressed=true]{outline:3px solid var(--accent);outline-offset:2px}
+.upload{width:100%;border:1px dashed var(--soft);margin:6px 0;font-size:14px}
+.progress{display:flex;gap:5px;margin:0 0 26px}
+.progress span{height:4px;flex:1;border-radius:8px;background:var(--edge)}
+.progress .filled{background:var(--accent)}
+.tips{display:grid;gap:12px;margin:20px 0}
+.tips div{display:flex;align-items:center;gap:16px}
+kbd{min-width:80px;padding:6px 10px;text-align:center;border-radius:9px;font:600 13px "Segoe UI";background:var(--edge)}
+#setup .brand{margin-bottom:16px}
+#setup .skip{margin-left:auto;font-size:13px;color:var(--soft);padding:6px}
+#setup h1{font-size:34px}
+@media(prefers-reduced-motion:no-preference){#setup article{animation:arrive .23s ease-out} @keyframes arrive{from{opacity:.5;transform:translateY(6px)}}}
+button,a,select{transition:background .15s ease,border-color .15s ease}
+@media(prefers-reduced-motion:no-preference){dialog[open]{animation:arrive .17s ease-out}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#home-customizer {
+  position:fixed;
+  inset:auto 24px 72px auto;
+  margin:0;
+  width:min(404px,calc(100vw - 32px));
+  max-height:calc(100dvh - 88px);
+  padding:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  color:var(--text);
+  background:color-mix(in srgb,var(--bg) 68%,transparent);
+  backdrop-filter:blur(28px) saturate(150%);
+  -webkit-backdrop-filter:blur(28px) saturate(150%);
+  border:1px solid #ffffff38;
+  border-radius:20px;
+  box-shadow:0 18px 52px #08100c66,inset 0 1px 0 #ffffff14;
+}
+body.light #home-customizer {
+  background:color-mix(in srgb,var(--card) 72%,transparent);
+  border-color:#ffffffb0;
+  box-shadow:0 18px 52px #14281e2b,inset 0 1px 0 #ffffffd0;
+}
+#home-customizer header {
+  position:relative;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:14px 16px 12px 20px;
+  background:transparent;
+  backdrop-filter:none;
+  -webkit-backdrop-filter:none;
+  border-bottom:0;
+}
+#home-customizer .segmented {
+  background:#131a175e;
+  border:1px solid #ffffff24;
+  backdrop-filter:blur(24px) saturate(145%);
+  -webkit-backdrop-filter:blur(24px) saturate(145%);
+}
+#home-customizer .segmented button[aria-pressed="true"] {
+  background:#ffffff1c;
+  color:var(--text);
+  box-shadow:inset 0 0 0 1px #ffffff38,inset 0 1px 0 #ffffff1a;
+}
+body.light #home-customizer .segmented {background:#ffffff66;border-color:#26373214}
+body.light #home-customizer .segmented button[aria-pressed="true"] {
+  background:#ffffffcc;color:var(--text);
+  box-shadow:inset 0 0 0 1px #ffffff;
+}
+#home-customizer h2,#home-customizer h3 {margin:0;font-weight:600}
+#home-customizer h2 {font-size:17px;letter-spacing:-.25px}
+#home-customizer h3 {font-size:14px}
+#close-customizer {
+  flex:none;width:32px;height:32px;display:grid;place-items:center;
+  padding:0;border-radius:10px;font-size:21px;line-height:1;
+}
+.customizer-section {padding:14px 20px;border-bottom:1px solid var(--edge)}
+.customizer-row {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.segmented {display:flex;gap:2px;padding:3px;background:var(--edge);border-radius:10px}
+.segmented button {padding:4px 9px;border-radius:7px;font-size:12px}
+.segmented button[aria-pressed="true"] {
+  background:var(--card);color:var(--text);box-shadow:0 1px 4px #101b1525
+}
+.swatches {display:flex;gap:10px;margin:11px 0 0}
+.swatch {
+  width:30px;height:30px;padding:0;border-radius:50%;
+  background:var(--swatch);border:1px solid #ffffff24;
+  transition:transform .15s ease,box-shadow .15s ease;
+}
+.swatch:hover {background:var(--swatch);transform:translateY(-2px)}
+.swatch[aria-pressed="true"] {box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--accent)}
+.switch {
+  display:inline-flex;align-items:center;flex:none;width:35px;height:20px;
+  padding:2px;border:1px solid var(--soft);border-radius:20px;
+}
+.switch::before {
+  content:"";display:block;width:14px;height:14px;
+  border-radius:50%;background:var(--soft);transition:transform .15s ease;
+}
+.switch[aria-checked="true"] {border-color:transparent;background:var(--accent)}
+.switch[aria-checked="true"]::before {background:var(--bg);transform:translateX(15px)}
+.wallpaper-tiles {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:11px}
+.wall-tile {min-width:0;padding:3px;border-radius:12px;text-align:left}
+.wall-tile .thumbnail {
+  position:relative;display:grid;place-items:center;aspect-ratio:1.65;
+  border-radius:9px;overflow:hidden;background:var(--edge);
+  border:1px solid var(--edge);
+}
+.wall-tile img {width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
+.wall-tile[aria-pressed="true"] .thumbnail {outline:2px solid var(--accent);outline-offset:1px}
+.wall-tile[aria-pressed="true"] .tile-label {color:var(--accent)}
+.tile-label {display:block;margin:4px 0 1px;text-align:center;font-size:12px;line-height:1.2}
+.wall-upload .thumbnail {border:1px dashed var(--soft);font-size:22px;color:var(--accent)}
+.clock-format {margin-top:9px;width:fit-content}
+.customizer-footer {padding:9px 13px}
+.customizer-footer a {
+  display:flex;justify-content:space-between;align-items:center;
+  padding:8px;font-size:13px;color:var(--soft)
+}
+#home-customizer #status {margin:0 6px 4px}
+@media (max-width:460px) {
+  #home-customizer {right:16px}
+  #customize {right:16px}
+  .wallpaper-tiles {gap:6px}
+}
+@media(prefers-reduced-motion:no-preference) {
+  #home-customizer:popover-open {animation:arrive .16s ease-out}
+}
+
+body:has(#settings) {
+  background:
+    radial-gradient(ellipse at 14% 6%,color-mix(in srgb,var(--accent) 13%,transparent),transparent 46%),
+    radial-gradient(ellipse at 94% 72%,color-mix(in srgb,var(--accent) 8%,transparent),transparent 42%),var(--bg);
+  background-attachment:fixed;
+}
+#settings {grid-template-columns:minmax(192px,235px) minmax(0,1fr);gap:clamp(18px,4vw,60px);max-width:1180px;padding:28px 32px 60px}
+.settings-nav {
+  position:sticky;top:28px;gap:4px;padding:15px 9px;
+  border:1px solid var(--edge);border-radius:21px;
+  background:color-mix(in srgb,var(--card) 75%,transparent);backdrop-filter:blur(20px);
+}
+.settings-nav .brand {margin:0 6px 8px;padding:8px;font-size:16px}
+.settings-nav .brand svg {width:22px}
+.settings-nav button,.settings-nav a {
+  display:flex;align-items:center;text-align:left;gap:9px;padding:9px 11px;
+  min-height:38px;border-radius:12px;color:var(--soft);
+}
+.settings-nav button[aria-current],.settings-nav a.active {
+  background:color-mix(in srgb,var(--accent) 15%,var(--card));color:var(--accent)
+}
+.settings-nav img,.settings-icon {width:18px;height:18px;flex:none}
+.settings-content {min-width:0}
+.settings-search {
+  display:flex;align-items:center;gap:10px;position:sticky;top:12px;z-index:2;
+  padding:0 14px;margin:0 0 22px;min-height:44px;border-radius:14px;
+  color:var(--soft);background:color-mix(in srgb,var(--card) 94%,transparent);
+  backdrop-filter:blur(18px);border:1px solid var(--edge);
+}
+.settings-search:focus-within {border-color:var(--accent)}
+.settings-search input {flex:1;min-width:0;min-height:42px;border:0;background:transparent;color:var(--text);font:inherit;outline:none}
+.settings-content h1 {font-size:clamp(28px,4vw,38px);letter-spacing:-1px}
+.settings-description {margin:6px 0 18px}
+.settings-card {
+  background:color-mix(in srgb,var(--card) 84%,transparent);backdrop-filter:blur(20px);
+  border:1px solid var(--edge);border-radius:18px;box-shadow:0 7px 24px #101b151a;
+  padding:4px 16px;margin:12px 0 22px;
+}
+.settings-card .setting-row {display:flex;align-items:center;justify-content:space-between;min-height:68px;gap:18px;padding:10px 0}
+.setting-row + .setting-row {border-top:1px solid var(--edge)}
+.setting-text {display:grid;gap:3px;min-width:0}
+.setting-text strong {font-size:14px;font-weight:600}
+.setting-text small {font-size:12px;color:var(--soft);overflow-wrap:anywhere}
+.setting-row select {min-width:142px;max-width:45%}
+.setting-row button,.setting-row a {border:1px solid var(--edge);font-size:13px;flex:none;padding:7px 11px}
+.setting-row-actions {display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+input[type=checkbox].setting-switch {
+  appearance:none;width:34px;height:20px;border:1px solid var(--soft);border-radius:20px;padding:2px;
+  display:flex;flex:none;align-items:center;cursor:pointer
+}
+input[type=checkbox].setting-switch:before {content:"";width:14px;height:14px;border-radius:50%;background:var(--soft)}
+input[type=checkbox].setting-switch:checked {border-color:transparent;background:var(--accent)}
+input[type=checkbox].setting-switch:checked:before {background:var(--bg);translate:14px 0}
+input[type=checkbox].setting-switch:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:760px){
+  #settings {display:block;padding:16px}
+  .settings-nav {position:static;display:flex;flex-direction:row;overflow:auto;margin-bottom:14px}
+  .settings-nav .brand {display:none}
+  .settings-nav button,.settings-nav a {white-space:nowrap}
+}
+
+/* Settings: a quieter, more structured layout. */
+body:has(#settings){background:var(--bg)}
+#settings{max-width:1080px;gap:36px}
+.settings-nav{padding:6px 0;border:0;border-radius:0;background:transparent;backdrop-filter:none}
+.settings-nav .brand{padding:8px 10px 16px}
+.settings-nav button,.settings-nav a{border-radius:9px}
+.settings-content h1{font-size:32px;letter-spacing:-.6px}
+.settings-description{margin:7px 0 20px}
+.settings-card{background:var(--card);backdrop-filter:none;border-radius:13px;box-shadow:none}
+.settings-search{position:relative;top:auto;backdrop-filter:none;border-radius:10px;box-shadow:none}
+.settings-content h2{font-size:15px;margin:24px 0 8px}
+
+/* Setup: a spacious, animated sequence with controls that update the browser live. */
+#setup{position:relative;isolation:isolate;overflow:hidden;padding:32px 20px}
+#setup::before,#setup::after{content:"";position:fixed;z-index:-1;width:38vw;height:38vw;border-radius:50%;filter:blur(60px);opacity:.25;pointer-events:none}
+#setup::before{top:-18vw;left:-10vw;background:var(--accent);animation:setup-float 13s ease-in-out infinite alternate}
+#setup::after{bottom:-24vw;right:-8vw;background:#e6a96e;animation:setup-float 16s ease-in-out infinite alternate-reverse}
+#setup article{width:min(660px,94vw);padding:clamp(25px,4vw,48px);border-color:#ffffff32;background:color-mix(in srgb,var(--bg) 87%,transparent);box-shadow:0 30px 100px #0c1a1590,inset 0 1px 0 #ffffff18}
+#setup .brand{gap:10px;margin-bottom:22px}
+#setup .brand svg{width:34px;filter:drop-shadow(0 4px 12px color-mix(in srgb,var(--accent) 45%,transparent))}
+#setup .brand small{font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+#setup .progress{gap:6px;margin-bottom:30px}
+#setup .progress span{height:5px;background:#ffffff20;transition:background .35s ease,transform .35s ease}
+#setup .progress .filled{background:var(--accent)}
+#setup .eyebrow{display:block;color:var(--accent);font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;margin-bottom:10px}
+#setup h1{font-size:clamp(30px,4vw,42px);letter-spacing:-1.4px}
+#setup .setup-copy{font-size:15px;line-height:1.65;max-width:54ch;margin:12px 0 22px}
+#setup .setup-stage{animation:setup-in .48s cubic-bezier(.2,.7,.2,1) both}
+#setup .setup-options{display:grid;gap:3px}
+#setup .setup-options label{padding:3px 2px}
+#setup .setup-options select{border:1px solid var(--edge);background:var(--card)}
+#setup .setup-footer{display:flex;gap:12px;align-items:center;margin-top:25px;padding-top:20px;border-top:1px solid var(--edge)}
+#setup .setup-footer .primary{margin-left:auto;min-width:138px;padding:12px 20px}
+#setup .setup-footer button{transition:transform .2s ease,background .2s ease,filter .2s ease}
+#setup .setup-footer button:hover{transform:translateY(-2px)}
+#setup .setup-footer button:active{transform:scale(.97)}
+#setup .setup-features{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:8px}
+#setup .setup-features div{min-height:95px;padding:15px;border:1px solid var(--edge);background:#ffffff09;border-radius:16px;animation:setup-in .5s both;animation-delay:calc(var(--i) * 65ms)}
+#setup .setup-features strong{display:block;color:var(--accent);font-size:19px;margin-bottom:5px}
+#setup .setup-features span{color:var(--soft);font-size:12px;white-space:normal}
+#setup .site-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+#setup .site-card{position:relative;display:flex;align-items:center;gap:10px;min-width:0;padding:13px 10px;border:1px solid var(--edge);background:#ffffff08;text-align:left;transition:transform .2s ease,background .2s ease,border-color .2s ease;animation:setup-in .45s both;animation-delay:calc(var(--i) * 45ms)}
+#setup .site-card:hover{transform:translateY(-3px);background:#ffffff12}
+#setup .site-card[aria-pressed=true]{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+#setup .site-mark{display:flex;align-items:center;justify-content:center;flex:none;width:30px;height:30px;background:transparent;color:var(--site-color);font-size:15px;font-weight:750}
+#setup .site-mark img{display:none;width:24px;height:24px;object-fit:contain;object-position:center}
+#setup .site-card[data-site="twitch"] .site-mark img{transform:translateX(-1px)}
+#setup .site-mark svg{display:block;width:24px;height:24px}
+#setup .site-mark.has-icon img{display:block}
+#setup .site-mark.has-icon .site-fallback{display:none}
+#setup .site-name{overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:600}
+#setup .site-check{margin-left:auto;flex:none;width:18px;height:18px;border:1px solid var(--soft);border-radius:6px;font-size:12px;text-align:center;line-height:16px;color:transparent}
+#setup .site-card[aria-pressed=true] .site-check{color:var(--bg);background:var(--accent);border-color:var(--accent)}
+#setup .selection-note{margin:11px 0 0;font-size:12px;color:var(--soft)}
+#setup .tips{padding:14px 16px;background:#ffffff08;border:1px solid var(--edge);border-radius:16px}
+#setup .tips div{font-size:13px}
+#setup .skip{padding:6px;color:var(--soft)}
+@keyframes setup-in{from{opacity:0;transform:translateY(14px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes setup-float{to{transform:translate(8vw,5vh) scale(1.15)}}
+@media(max-width:560px){#setup .site-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#setup .setup-features{grid-template-columns:1fr}#setup .setup-features div{min-height:0}#setup article{padding:24px}#setup .brand small{display:none}}
+
+
+/* A little guide for setup, with expressions tied to real choices. */
+#setup article{position:relative;width:min(660px,94vw)}
+#setup .progress{margin-bottom:18px}
+#setup .guide-row{display:flex;align-items:center;gap:15px;min-height:98px;margin:0 0 12px}
+#setup .guide-anchor{width:88px;height:88px;flex:none}
+#setup .guide-character{position:absolute;left:0;top:0;z-index:5;pointer-events:none;width:88px;height:88px;transform-origin:50% 80%;transition:left .8s cubic-bezier(.2,.75,.2,1),top .8s cubic-bezier(.2,.75,.2,1);animation:guide-idle 3.8s ease-in-out infinite}
+#setup .guide-character svg{width:100%;height:100%;overflow:visible;filter:drop-shadow(0 5px 9px #09130e40)}
+#setup .guide-eyes{transform-origin:50% 49%;animation:guide-blink 5.7s infinite}
+#setup .guide-hand{animation:guide-hand-float 2.6s ease-in-out infinite}
+#setup .guide-character[data-pointing=true] .guide-hand{animation:guide-point 1.2s ease-in-out infinite}
+@keyframes guide-hand-float{0%,100%{transform:translate(0,0)}50%{transform:translate(1px,-3px)}}
+@keyframes guide-point{0%,100%{transform:translate(0,0)}50%{transform:translate(4px,0)}}
+#setup .guide-mouth-talk,#setup .guide-mouth-laugh{opacity:0}
+#setup .guide-character[data-talking=true] .guide-mouth-smile{opacity:0}
+#setup .guide-character[data-talking=true] .guide-mouth-talk{opacity:1;transform-origin:50px 62px;animation:guide-talk .22s ease-in-out infinite alternate}
+#setup .guide-character[data-mood=laugh] .guide-mouth-smile,#setup .guide-character[data-mood=laugh] .guide-mouth-talk{opacity:0}
+#setup .guide-character[data-mood=laugh] .guide-mouth-laugh{opacity:1}
+#setup .guide-announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@keyframes guide-talk{from{transform:scaleY(.35)}to{transform:scaleY(1.15)}}
+#setup .guide-character[data-mood=laugh]{animation:guide-laugh .48s ease-in-out 3}
+#setup .guide-character[data-mood=laugh] .guide-eyes{animation:none;transform:scaleY(.35)}
+#setup .guide-character[data-mood=happy]{animation:guide-hop .5s cubic-bezier(.2,.8,.25,1) 2}
+#setup .guide-bubble{position:relative;max-width:390px;padding:12px 16px;border:1px solid var(--edge);border-radius:17px 17px 17px 5px;background:color-mix(in srgb,var(--card) 87%,transparent);color:var(--text);font-size:14px;line-height:1.45;box-shadow:0 8px 20px #0002}
+#setup .guide-bubble::before{content:"";position:absolute;left:-5px;bottom:12px;width:8px;height:8px;transform:rotate(45deg);background:var(--card);border-left:1px solid var(--edge);border-bottom:1px solid var(--edge)}
+#setup .guide-bubble p{margin:0;color:inherit}
+#setup .setup-copy{margin-bottom:20px}
+@keyframes guide-idle{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-5px) rotate(2deg)}}
+@keyframes guide-blink{0%,43%,47%,100%{transform:scaleY(1)}45%{transform:scaleY(.1)}}
+@keyframes guide-hop{0%,100%{transform:translateY(0) rotate(0)}45%{transform:translateY(-9px) rotate(-6deg)}}
+@keyframes guide-laugh{0%,100%{transform:rotate(-7deg) translateY(0)}50%{transform:rotate(7deg) translateY(-5px)}}
+@media(max-width:560px){#setup .guide-row{min-height:76px;gap:10px}#setup .guide-character,#setup .guide-anchor{width:68px;height:68px}#setup .guide-bubble{font-size:13px;padding:10px 12px}}
+
+
+.reset-dialog{width:min(560px,95vw);max-height:85vh;overflow:auto}
+.reset-list{display:grid;gap:2px;margin:12px 0;max-height:38vh;overflow:auto}
+.reset-list label{justify-content:flex-start;align-items:flex-start;min-height:0;gap:12px;padding:10px 2px}
+.reset-list label+label{border-top:1px solid var(--edge)}
+.reset-list input{margin-top:4px;accent-color:var(--accent);width:16px;height:16px;flex:none}
+.reset-list strong,.reset-list small{display:block}
+.reset-list strong{font-size:14px}.reset-list small,.reset-note{font-size:12px;color:var(--soft);margin-top:3px}
+.reset-actions{display:flex;gap:6px}.reset-actions button,.reset-setup{border:1px solid var(--edge);font-size:13px}
+.reset-setup{display:block;color:var(--accent);margin-bottom:12px}
+#reset-error{color:#ffb8ab;font-size:13px}
+/* Themed select-only controls shared by setup and settings. */
+.setup-choice{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:61px}
+.setup-choice+.setup-choice{border-top:1px solid var(--edge)}
+.custom-select{position:relative;flex:none;width:min(190px,48%);min-width:142px}
+.custom-select .select-trigger,.setting-row .custom-select .select-trigger{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:42px;
+  padding:9px 12px;border:1px solid color-mix(in srgb,var(--text) 15%,transparent);border-radius:12px;
+  background:color-mix(in srgb,var(--card) 88%,var(--bg));color:var(--text);font-size:14px;text-align:left;
+  transition:border-color .18s,background .18s,box-shadow .18s;
+}
+.custom-select .select-trigger:hover,.setting-row .custom-select .select-trigger:hover{background:color-mix(in srgb,var(--card) 82%,var(--accent));border-color:color-mix(in srgb,var(--accent) 60%,transparent)}
+.custom-select .select-trigger[aria-expanded=true]{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 20%,transparent)}
+.select-chevron{width:8px;height:8px;flex:none;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:translateY(-2px) rotate(45deg);transition:transform .18s}
+.select-trigger[aria-expanded=true] .select-chevron{transform:translateY(2px) rotate(225deg)}
+.select-menu[popover]{position:fixed;inset:auto;margin:0;padding:5px;min-width:0;max-width:calc(100vw - 16px);max-height:min(300px,calc(100vh - 16px));overflow:auto;overscroll-behavior:contain;border:1px solid color-mix(in srgb,var(--text) 16%,transparent);border-radius:14px;background:var(--card);color:var(--text);box-shadow:0 16px 45px #0007,0 2px 10px #0003;z-index:100}
+.select-menu .select-option,.setting-row .select-menu .select-option{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:8px 10px;border:0;border-radius:9px;background:transparent;color:var(--text);font-size:13px;text-align:left}
+.select-option .option-name{flex:1;min-width:0}
+.select-menu .select-option:hover,.select-menu .select-option:focus-visible{background:color-mix(in srgb,var(--accent) 14%,transparent);outline:none}
+.select-menu .select-option[aria-selected=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.select-menu .select-option:disabled{opacity:.4;cursor:not-allowed}
+.select-check{visibility:hidden;flex:none;color:var(--accent);font-weight:700}
+.select-option[aria-selected=true] .select-check{visibility:visible}
+body.light .select-menu[popover]{box-shadow:0 16px 45px #14251b30,0 2px 10px #14251b18}
+
+
+#home-search{display:flex;align-items:center;gap:10px;width:min(560px,85vw);margin-top:26px;padding:5px 7px 5px 16px;border:1px solid #ffffff50;border-radius:16px;background:#171e1bcc;box-shadow:0 12px 38px #0003;text-shadow:none;backdrop-filter:blur(20px)}
+#home-search svg{width:19px;height:19px;flex:none;color:var(--accent)}
+#home-search input{flex:1;min-width:0;padding:10px 0;border:0;outline:0;background:transparent;color:white;font:inherit}
+#home-search input::placeholder{color:#ffffffb0}
+#home-search button{padding:9px 14px;background:var(--accent);color:#17251d;font-weight:600;border-radius:11px}
+#home-search:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+body.high-contrast{--text:#fff;--soft:#eee;--edge:#ffffff85}
+body.light.high-contrast{--text:#111;--soft:#292929;--edge:#1119}
+body.strong-focus :focus-visible{outline:3px solid var(--accent)!important;outline-offset:3px}
+body[data-ui-text="1"] .settings-content,body[data-ui-text="1"] #setup{font-size:16px}
+body[data-ui-text="2"] .settings-content,body[data-ui-text="2"] #setup{font-size:18px}
+body[data-ui-text="1"] .setting-text strong,body[data-ui-text="1"] #setup .setup-copy{font-size:16px}
+body[data-ui-text="2"] .setting-text strong,body[data-ui-text="2"] #setup .setup-copy{font-size:18px}
+body[data-ui-text="1"] .setting-text small{font-size:13px}
+body[data-ui-text="2"] .setting-text small{font-size:15px}
+body.hide-scrollbars,body.hide-scrollbars *{scrollbar-width:none!important}
+body.hide-scrollbars::-webkit-scrollbar,body.hide-scrollbars *::-webkit-scrollbar{display:none}
+body[data-home-overlay="1"] #shade{background:linear-gradient(#0008,#0005)}
+body[data-home-overlay="2"] #shade{background:transparent}
+body[data-clock-position="1"] #home{align-content:start;padding-top:16vh;padding-bottom:0}
+body[data-clock-position="2"] #home{align-content:end;padding-top:0;padding-bottom:15vh}
+#setup .gallery{max-height:240px;overflow:auto}
+body.reduce-motion *,body.reduce-motion *::before,body.reduce-motion *::after {animation:none!important;transition:none!important}
+</style>
+<img id="scene" alt="" hidden><div id="shade" hidden></div>
+<main></main>
+<script>
+const main=document.querySelector('main'),scene=document.querySelector('#scene'),shade=document.querySelector('#shade');
+const page=location.hostname==='settings'&&location.pathname==='/about'?'about':location.hostname;
+const photos=['hills','sunset','meadow','wheat'];
+const illustrations=Array.from({length:10},(_,i)=>'wall-'+String(i+1).padStart(2,'0')+'.svg');
+let prefs,step=0;
+const brand='<div class="brand"><svg viewBox="0 0 32 32" fill="currentColor"><path d="M2 15 29 3 19 30l-5-11 10-11-13 9z"/></svg>Airspace</div>';
+function send(action,value=''){
+  const bytes=new TextEncoder().encode(JSON.stringify([action,value]));
+  const token=btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+  location.assign('https://airspace.invalid/command/'+token);
+}
+function wallpaper(){
+  const items=photos.map((photo,i)=>[i+1,photo+'.jpg']).concat(illustrations.map((file,i)=>[i+7,file]));
+  const cards=items.map(([index,src])=>'<button data-photo="'+index+'" title="'+prefs.options[4][2][index]+'"><img src="'+src+'" alt="'+prefs.options[4][2][index]+'"></button>').join('');
+  return '<div class="gallery">'+cards+'</div><button class="upload">Choose a photo from this computer</button>';
+}
+function customSelect(index,label){
+  const selected=prefs.options[index][1];
+  const options=prefs.options[index][2].map((name,value)=>'<button type="button" class="select-option" role="option" data-value="'+value+'" aria-selected="'+(value===selected)+'" tabindex="-1"><span class="option-name">'+name+'</span><span class="select-check" aria-hidden="true">✓</span></button>').join('');
+  return '<div class="custom-select" data-index="'+index+'"><button type="button" class="select-trigger" aria-label="'+label+'" aria-haspopup="listbox" aria-expanded="false"><span class="select-value">'+prefs.options[index][2][selected]+'</span><span class="select-chevron" aria-hidden="true"></span></button><div class="select-menu" popover="manual" role="listbox" aria-label="'+label+'">'+options+'</div></div>';
+}
+function choices(indices){
+  return indices.map(i=>'<div class="setup-choice"><span>'+prefs.options[i][0]+'</span>'+customSelect(i,prefs.options[i][0])+'</div>'+(i===4?wallpaper():'')).join('');
+}
+let openSelect=null;
+function closeSelect(restoreFocus=false){
+  if(!openSelect)return;
+  const control=openSelect, menu=control.querySelector('.select-menu'), trigger=control.querySelector('.select-trigger');
+  openSelect=null;
+  if(menu.matches(':popover-open'))menu.hidePopover();
+  trigger.setAttribute('aria-expanded','false');
+  if(restoreFocus && trigger.isConnected)trigger.focus();
+}
+function openDropdown(control,focusOption=false){
+  if(openSelect===control){closeSelect();return;}
+  closeSelect();
+  const trigger=control.querySelector('.select-trigger'),menu=control.querySelector('.select-menu');
+  openSelect=control;
+  trigger.setAttribute('aria-expanded','true');
+  menu.showPopover();
+  const rect=trigger.getBoundingClientRect();
+  menu.style.width=Math.max(rect.width,160)+'px';
+  const height=menu.getBoundingClientRect().height;
+  const top=rect.bottom+6+height<=innerHeight-8?rect.bottom+6:Math.max(8,rect.top-height-6);
+  menu.style.top=top+'px';
+  menu.style.left=Math.max(8,Math.min(rect.left,innerWidth-menu.offsetWidth-8))+'px';
+  if(focusOption)(menu.querySelector('[aria-selected=true]:not(:disabled)')||menu.querySelector('.select-option:not(:disabled)'))?.focus();
+}
+function syncDropdowns(){
+  for(const control of main.querySelectorAll('.custom-select')){
+    const index=Number(control.dataset.index),selected=prefs.options[index][1];
+    control.querySelector('.select-value').textContent=prefs.options[index][2][selected];
+    for(const option of control.querySelectorAll('.select-option')){
+      const value=Number(option.dataset.value);
+      option.setAttribute('aria-selected',String(value===selected));
+      option.disabled=index===4&&value===6&&!prefs.hasPhoto;
+    }
+  }
+}
+document.addEventListener('click',event=>{
+  const trigger=event.target.closest('.select-trigger');
+  if(trigger){openDropdown(trigger.closest('.custom-select'));return;}
+  const option=event.target.closest('.select-option');
+  if(option && !option.disabled){
+    const control=option.closest('.custom-select');
+    const index=control.dataset.index,value=option.dataset.value;
+    closeSelect(true);
+    guidePreference(Number(index),Number(value),control.querySelector('.select-trigger'));
+    send('preference',index+':'+value);
+    return;
+  }
+  if(openSelect&&!event.target.closest('.custom-select'))closeSelect();
+});
+document.addEventListener('keydown',event=>{
+  const control=event.target.closest('.custom-select');
+  if(!control)return;
+  if(event.key==='Escape'&&openSelect){event.preventDefault();event.stopPropagation();closeSelect(true);return;}
+  if(event.key==='Tab'){closeSelect();return;}
+  if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+  event.preventDefault();
+  if(openSelect!==control){openDropdown(control,true);return;}
+  const options=Array.from(control.querySelectorAll('.select-option:not(:disabled)'));
+  if(!options.length)return;
+  let index=options.indexOf(document.activeElement);
+  if(event.key==='Home')index=0;
+  else if(event.key==='End')index=options.length-1;
+  else if(index<0)index=options.findIndex(option=>option.getAttribute('aria-selected')==='true');
+  else index=(index+(event.key==='ArrowDown'?1:-1)+options.length)%options.length;
+  options[Math.max(0,index)].focus();
+});
+window.addEventListener('resize',()=>closeSelect());
+window.addEventListener('scroll',event=>{if(!event.target.closest?.('.select-menu'))closeSelect();},true);
+
+main.addEventListener('click',e=>{
+  const card=e.target.closest('[data-photo]');
+  if(card){guideSay('Oh, that’s a good view!','happy',card);send('preference','4:'+card.dataset.photo);}
+  if(e.target.closest('.upload'))send('choosePhoto');
+});
+main.onchange=e=>{
+  const control=e.target;
+  if(control.matches('.setting-switch')) {
+    const value=control.checked?control.dataset.on:control.dataset.off;
+    send('preference',control.dataset.index+':'+value);
+  }
+};
+function dayPhoto(now){
+  const day=Math.floor(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())/86400000);
+  // Shuffle pairs of alternating sets so consecutive days always differ.
+  const seed=Math.imul(Math.floor(day/2),0x9e3779b1)>>>31;
+  return (day%2)+2*seed;
+}
+function tick(){
+  if(!prefs || !['home','welcome'].includes(page))return;
+  const now=new Date(),wall=prefs.options[4][1],clock=prefs.options[5][1];
+  const plain=wall===5;
+  document.body.classList.toggle('plain',plain);
+  scene.hidden=shade.hidden=plain;
+  const photo=photos[wall?wall-1:dayPhoto(now)];
+  const src=wall===6&&prefs.hasPhoto?'photo?v='+prefs.revision:wall>=7?illustrations[wall-7]:(photo||photos[dayPhoto(now)])+'.jpg';
+  if(!plain&&scene.getAttribute('src')!==src)scene.src=src;
+  if(page!=='home')return;
+  const daily = document.querySelector('.wall-tile[data-photo="0"] img');
+  const dailySrc = photos[dayPhoto(now)]+'.jpg';
+  if(daily && daily.getAttribute('src') !== dailySrc)daily.src = dailySrc;
+  document.querySelector('#home').hidden=false;
+  document.querySelector('#home time').hidden=clock===2;
+  document.querySelector('time').textContent=now.toLocaleTimeString([],{hour:'numeric',minute:'2-digit',...(prefs.options[34][1]===1?{second:'2-digit'}:{}),...(clock===1?{hourCycle:'h23'}:{})});
+  document.querySelector('#date').hidden=prefs.options[28][1]===1;
+  document.querySelector('#date').textContent=now.toLocaleDateString([],{weekday:'long',month:'long',day:'numeric'});
+}
+function wallpaperTile(index, label, src) {
+  const preview = src ? '<img src="'+src+'" alt="">' : '<span aria-hidden="true">+</span>';
+  const action = index === null ? 'class="wall-tile wall-upload"' : 'class="wall-tile" data-photo="'+index+'" aria-pressed="false"';
+  return '<button '+action+'><span class="thumbnail">'+preview+'</span><span class="tile-label">'+label+'</span></button>';
+}
+function segmented(label, index, values) {
+  const buttons = values.map((text,value)=>'<button data-pref="'+index+':'+value+'" aria-pressed="false">'+text+'</button>');
+  return '<div class="segmented" role="group" aria-label="'+label+'">'+buttons.join('')+'</div>';
+}
+function home(){
+  const swatches = ['#83dac2','#ffba76','#ffa4b5','#b0dc86','#d6dbdf'].map((color,index)=>
+    '<button class="swatch" style="--swatch:'+color+'" data-pref="2:'+index+'" aria-label="'+prefs.options[2][2][index]+'" title="'+prefs.options[2][2][index]+'" aria-pressed="false"></button>'
+  ).join('');
+  const tiles = wallpaperTile(0,'Daily fields',photos[dayPhoto(new Date())]+'.jpg')+
+    wallpaperTile(null,'Add photo','')+
+    photos.map((file,index)=>wallpaperTile(index+1,prefs.options[4][2][index+1],file+'.jpg')).join('')+
+    illustrations.map((file,index)=>wallpaperTile(index+7,prefs.options[4][2][index+7],file)).join('')+
+    wallpaperTile(6,'My photo',prefs.hasPhoto?'photo?v='+prefs.revision:'');
+  main.innerHTML=`
+    <div id="home"><time></time><div id="date"></div><form id="home-search" role="search" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input type="search" aria-label="Search Google" placeholder="Search Google" autocomplete="off" maxlength="4096"><button type="submit">Search</button></form></div>
+    <button id="customize" popovertarget="home-customizer" aria-label="Customize" title="Customize">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"/><path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3 3 0 0 0-3-3z"/></svg>
+    </button>
+    <section id="home-customizer" popover aria-labelledby="customizer-title">
+      <header>
+        <h2 id="customizer-title">Customize</h2>
+        <button id="close-customizer" popovertarget="home-customizer" popovertargetaction="hide" aria-label="Close customizer">×</button>
+      </header>
+      <div class="customizer-section">
+        <div class="customizer-row"><h3>Appearance</h3>${segmented('Theme',1,['Dark','Light'])}</div>
+        <div class="swatches" role="group" aria-label="Accent color">${swatches}</div>
+      </div>
+      <div class="customizer-section">
+        <div class="customizer-row"><h3 id="wallpaper-label">Wallpaper</h3>
+          <button id="wallpaper-switch" class="switch" role="switch" aria-labelledby="wallpaper-label" aria-checked="true"></button>
+        </div>
+        <div class="wallpaper-tiles">${tiles}</div>
+        <div class="customizer-row"><h3>Overlay</h3>${segmented('Wallpaper overlay',29,['Subtle','Dim','None'])}</div>
+      </div>
+      <div class="customizer-section">
+        <div class="customizer-row"><h3 id="clock-label">Clock</h3>
+          <button id="clock-switch" class="switch" role="switch" aria-labelledby="clock-label" aria-checked="true"></button>
+        </div>
+        <div class="clock-format">${segmented('Clock format',5,['Local time','24-hour'])}${segmented('Clock position',30,['Center','Upper','Lower'])}<div class="customizer-row"><h3 id="seconds-label">Seconds</h3><button id="seconds-switch" class="switch" role="switch" aria-labelledby="seconds-label" aria-checked="false"></button></div></div>
+        <div class="customizer-row"><h3 id="date-label">Date</h3><button id="date-switch" class="switch" role="switch" aria-labelledby="date-label" aria-checked="true"></button></div>
+      </div>
+      <div class="customizer-section"><div class="customizer-row"><h3 id="google-search-label">Google search bar</h3><button id="search-switch" class="switch" role="switch" aria-labelledby="google-search-label" aria-checked="false"></button></div></div>
+      <footer class="customizer-footer">
+        <div id="status" role="status" hidden></div>
+        <a href="airspace://settings/">All settings <span aria-hidden="true">›</span></a>
+      </footer>
+    </section>`;
+  const homeSearch=document.querySelector('#home-search');
+  homeSearch.onsubmit=event=>{event.preventDefault();const query=homeSearch.querySelector('input').value.trim();if(query)send('homeSearch',query)};
+  const customizer = document.querySelector('#home-customizer');
+  customizer.addEventListener('click',event=>{
+    const preference = event.target.closest('[data-pref]');
+    if(preference)send('preference',preference.dataset.pref);
+    if(event.target.closest('.wall-upload'))send('choosePhoto');
+  });
+  document.querySelector('#wallpaper-switch').onclick=()=>{
+    const remembered = prefs.options[11][1];
+    const restore = remembered === 5 || (remembered === 6 && !prefs.hasPhoto) ? 0 : remembered;
+    send('preference','4:'+(prefs.options[4][1] === 5 ? restore : 5));
+  };
+  document.querySelector('#search-switch').onclick=()=>send('preference','18:'+(prefs.options[18][1]===0?1:0));
+  document.querySelector('#date-switch').onclick=()=>send('preference','28:'+(prefs.options[28][1]===0?1:0));
+  document.querySelector('#seconds-switch').onclick=()=>send('preference','34:'+(prefs.options[34][1]===0?1:0));
+  document.querySelector('#clock-switch').onclick=()=>{
+    const restore = prefs.options[12][1] === 1 ? 1 : 0;
+    send('preference','5:'+(prefs.options[5][1] === 2 ? restore : 2));
+  };
+}
+function syncCustomizer() {
+  document.querySelector('#home-search').hidden=prefs.options[18][1]===0;
+  document.querySelector('#search-switch').setAttribute('aria-checked',String(prefs.options[18][1]===1));
+  document.querySelector('#date-switch').setAttribute('aria-checked',String(prefs.options[28][1]===0));
+  document.querySelector('#seconds-switch').setAttribute('aria-checked',String(prefs.options[34][1]===1));
+  const wallpaperEnabled = prefs.options[4][1] !== 5;
+  const clockEnabled = prefs.options[5][1] !== 2;
+  document.querySelector('#wallpaper-switch').setAttribute('aria-checked',wallpaperEnabled);
+  document.querySelector('#clock-switch').setAttribute('aria-checked',clockEnabled);
+  document.querySelector('.wallpaper-tiles').hidden = !wallpaperEnabled;
+  document.querySelector('.clock-format').hidden = !clockEnabled;
+  const myPhoto = document.querySelector('.wall-tile[data-photo="6"]');
+  myPhoto.hidden = !prefs.hasPhoto;
+  if(prefs.hasPhoto) {
+    let image = myPhoto.querySelector('img');
+    if(!image) {
+      image = document.createElement('img');
+      image.alt = '';
+      myPhoto.querySelector('.thumbnail').replaceChildren(image);
+    }
+    const src = 'photo?v='+prefs.revision;
+    if(image.getAttribute('src') !== src)image.src = src;
+  }
+  for(const option of main.querySelectorAll('[data-pref]')) {
+    const [index,value] = option.dataset.pref.split(':').map(Number);
+    option.setAttribute('aria-pressed',prefs.options[index][1] === value);
+  }
+}
+const starterSites=[
+  ['youtube','YouTube','Y','#e94040','https://www.youtube.com'],
+  ['x','X','X','#222222','https://x.com'],
+  ['tiktok','TikTok','T','#282831','https://www.tiktok.com'],
+  ['instagram','Instagram','I','#bd528e','https://www.instagram.com'],
+  ['spotify','Spotify','S','#278e50','https://open.spotify.com'],
+  ['twitch','Twitch','T','#8055c9','https://www.twitch.tv']
+];
+const instagramFallback='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none"><defs><linearGradient id="instagram-fallback-gradient" x1="2" y1="22" x2="22" y2="2" gradientUnits="userSpaceOnUse"><stop stop-color="#f9a43f"/><stop offset=".5" stop-color="#e64180"/><stop offset="1" stop-color="#8b4cc9"/></linearGradient></defs><rect x="3" y="3" width="18" height="18" rx="5" stroke="url(#instagram-fallback-gradient)" stroke-width="2.4"/><circle cx="12" cy="12" r="4.2" stroke="url(#instagram-fallback-gradient)" stroke-width="2.4"/><circle cx="17.4" cy="6.7" r="1.25" fill="#c547ac"/></svg>';
+let selectedSites=new Set(['youtube','x','spotify']);
+const steps=[
+  ['WELCOME','Hey, welcome!','Let’s get a few things set up. You can change any of this later.',[],'intro','Hi! I’ll show you around. Ready?'],
+  ['APPEARANCE','Light or dark?','Pick whichever is easier on your eyes.',[1],null,'Try both — I’ll wait right here.'],
+  ['COLOR','Pick a color','This one shows up in the little details around your browser.',[2],null,'I’m curious which one you’ll pick!'],
+  ['YOUR SPACE','Make some room','Your tabs live on the left. Adjust the controls however you like.',[3,6],null,'More space for tabs? We can do that.'],
+  ['SEARCH','Where should we search?','Choose a search engine and what opens when Airspace starts.',[8,10],null,'There’s no wrong answer here.'],
+  ['WALLPAPER','Find a good view','Pick a background, or bring a photo of your own.',[4],null,'Ooh, let’s find something nice to look at.'],
+  ['THE DETAILS','A couple more things','Choose your clock and how much motion you’d like.',[5,15],null,'Almost there! Take your time.'],
+  ['YOUR FAVORITES','What do you like?','Pick the sites you want at the top of your sidebar.',[],'sites','I picked a few to start. Change anything you like!'],
+  ['AIRSPACE AI','Want to add AI?','Optional: turn on Airspace AI to download the runtime from GitHub and models from Hugging Face (up to about 3.5 GB). A compatible GPU is required. You can choose a folder first or enable it later in Settings.',[24],'ai','You can skip this and decide later.'],
+  ['GETTING AROUND','A few shortcuts','These are handy to know, but you don’t have to remember them now.',[],'tips','I still forget shortcuts sometimes.'],
+  ['READY','All done!','You can always change these choices in Settings.',[],'done','That was fun! Let’s go explore.']
+];
+const guideAvatar=`<div class="guide-anchor" aria-hidden="true"><div class="guide-character" data-mood="smile" data-talking="false" data-pointing="false"><svg viewBox="0 0 100 100" fill="none"><circle cx="50" cy="50" r="31" fill="var(--accent)"/><g class="guide-eyes" fill="#fff"><ellipse cx="41" cy="46" rx="3.4" ry="5.4"/><ellipse cx="59" cy="46" rx="3.4" ry="5.4"/></g><path class="guide-mouth-smile" d="M43 60c4 4 10 4 14 0" stroke="#fff" stroke-width="2.7" stroke-linecap="round"/><ellipse class="guide-mouth-talk" cx="50" cy="62" rx="4" ry="3.7" fill="#fff"/><path class="guide-mouth-laugh" d="M42 59c1 7 4 10 8 10s7-3 8-10Z" fill="#fff"/><g transform="translate(77 49) rotate(90 9 9)"><g class="guide-hand"><path d="M2 11c-2-2-2-4 0-5 1-1 3 0 5 1V1c0-2 3-2 3 0v5h6c3 0 4 2 3 4l-2 5c-.5 1-1.5 2-3 2H9c-2 0-4-1-5-3Z" fill="#fff" stroke="color-mix(in srgb,var(--accent) 65%,#284332)" stroke-width="1.5" stroke-linejoin="round"/></g></g></svg></div></div>`;
+let guideTyping=null,guideReset=null,guideArrival=null,guideLocation=null;
+function stopGuide(){
+  clearInterval(guideTyping);clearTimeout(guideReset);clearTimeout(guideArrival);
+  guideTyping=guideReset=guideArrival=null;
+}
+function positionGuide(){
+  const avatar=main.querySelector('.guide-character'),anchor=main.querySelector('.guide-anchor'),article=main.querySelector('#setup article');
+  if(!avatar||!anchor||!article)return;
+  const card=article.getBoundingClientRect(),home=anchor.getBoundingClientRect();
+  const position=guideLocation||{x:home.left-card.left,y:home.top-card.top};
+  const x=Math.max(8,Math.min(card.width-avatar.offsetWidth-8,position.x));
+  const y=Math.max(8,Math.min(card.height-avatar.offsetHeight-8,position.y));
+  avatar.style.transition='none';avatar.style.left=x+'px';avatar.style.top=y+'px';
+  void avatar.offsetWidth;avatar.style.removeProperty('transition');
+  guideLocation={x,y};
+}
+function guideSay(message,mood='happy',target=null,forceStill=false){
+  if(page!=='welcome')return;
+  const bubble=main.querySelector('.guide-message'),announcement=main.querySelector('.guide-announcement');
+  const avatar=main.querySelector('.guide-character'),article=main.querySelector('#setup article');
+  if(!bubble||!avatar||!announcement||!article)return;
+  stopGuide();
+  const still=forceStill||prefs.reduceMotion||matchMedia('(prefers-reduced-motion: reduce)').matches;
+  announcement.textContent=message;
+  avatar.dataset.mood=still?'smile':mood;
+  avatar.dataset.talking=String(!still);
+  if(still){bubble.textContent=message;return;}
+  const chars=Array.from(message);let shown=0;
+  bubble.textContent='';
+  guideTyping=setInterval(()=>{
+    shown=Math.min(chars.length,shown+2);
+    bubble.textContent=chars.slice(0,shown).join('');
+    if(shown>=chars.length){clearInterval(guideTyping);guideTyping=null;avatar.dataset.talking='false';}
+  },35);
+  if(target?.isConnected){
+    const t=target.getBoundingClientRect(),card=article.getBoundingClientRect();
+    const x=Math.max(8,Math.min(card.width-avatar.offsetWidth-8,t.left-card.left-avatar.offsetWidth*.80));
+    const y=Math.max(8,Math.min(card.height-avatar.offsetHeight-8,t.top-card.top-(avatar.offsetHeight-t.height)/2));
+    avatar.dataset.pointing='true';
+    avatar.style.left=x+'px';avatar.style.top=y+'px';
+    guideLocation={x,y};
+  }
+  guideReset=setTimeout(()=>{if(avatar.isConnected){avatar.dataset.mood='smile';avatar.dataset.talking='false'}},Math.max(1900,Math.ceil(chars.length/2)*35+100));
+}
+
+function guidePreference(index,value,target){
+  if(page!=='welcome')return;
+  const selected=prefs.options[index]?.[2]?.[value]||'';
+  const messages={
+    1: value===0?'Dark mode! Nice and cozy.':'Light mode! Looking bright.',
+    2: 'Nice choice! '+selected+' looks good on you.',
+    3: value===1?'A little more room. Nice!':'Comfy and spacious. I like it.',
+    4: 'Nice choice! We can always change the view later.',
+    5: value===2?'No clock — just the view.':'Time, just how you like it.',
+    6: value===0?'Navigation buttons, coming right up.':'A cleaner toolbar it is.',
+    8: selected+' it is!',
+    10:'Got it. I’ll remember that for next time.',
+    15:value===1?'I’ll keep the movement gentle.':'A little movement makes things fun!'
+  };
+  if(messages[index])guideSay(messages[index],index===2?'laugh':'happy',target,index===15&&value===1);
+}
+
+function setup(){
+  document.title='Welcome to Airspace';
+  const [eyebrow,title,copy,options,kind,greeting]=steps[step],last=step===steps.length-1;
+  const progress=steps.map((_,i)=>'<span class="'+(i<=step?'filled':'')+'"></span>').join('');
+  const sites=kind==='sites'?'<div class="site-grid" role="group" aria-label="Sites to pin">'+starterSites.map(([id,name,mark,color],i)=>'<button type="button" class="site-card" data-site="'+id+'" style="--i:'+i+';--site-color:'+color+'" aria-pressed="'+selectedSites.has(id)+'"><span class="site-mark" aria-hidden="true"><img alt="" referrerpolicy="no-referrer"><span class="site-fallback">'+(id==='instagram'?instagramFallback:mark)+'</span></span><span class="site-name">'+name+'</span><span class="site-check" aria-hidden="true">✓</span></button>').join('')+'</div><p class="selection-note" aria-live="polite"></p>':'';
+  const tips=kind==='tips'?'<div class="tips"><div><kbd>Ctrl + T</kbd>Find a tab or open a new one</div><div><kbd>Ctrl + L</kbd>Edit the current tab’s address</div><div><kbd>Ctrl + Shift + J</kbd>Open Airspace AI when ready</div><div><kbd>Ctrl + J</kbd>Check downloads</div></div>':'';
+  const aiChoice=kind==='ai'?'<div class="tips"><div>AI files: <span id="ai-folder"></span></div><button id="choose-ai-folder">Change folder…</button><div id="ai-status" role="status"></div></div>':'';
+  closeSelect();
+  stopGuide();
+  main.innerHTML='<div id="setup"><article>'+brand+'<div class="progress" role="progressbar" aria-label="Setup progress" aria-valuemin="1" aria-valuemax="'+steps.length+'" aria-valuenow="'+(step+1)+'">'+progress+'</div><div class="guide-row">'+guideAvatar+'<div class="guide-bubble"><p class="guide-message" aria-hidden="true"></p><span class="guide-announcement" role="status" aria-live="polite"></span></div></div><div class="setup-stage"><span class="eyebrow">'+eyebrow+'</span><h1 tabindex="-1">'+title+'</h1><p class="setup-copy">'+copy+'</p><div class="setup-options">'+choices(options)+'</div>'+sites+aiChoice+tips+'</div><div class="setup-footer"><button id="back">'+(step?'Back':'Skip setup')+'</button><button class="primary">'+(last?'Start browsing':step?'Continue':'Let’s go')+'</button></div><div id="status" role="status"></div></article></div>';
+  if(kind==='ai')document.querySelector('#choose-ai-folder').onclick=()=>send('aiFolder');
+  const header=document.querySelector('.brand');
+  header.insertAdjacentHTML('beforeend','<small>'+(step+1)+' / '+steps.length+'</small>');
+  const finish=()=>send('finish','sites:'+starterSites.filter(([id])=>selectedSites.has(id)).map(([id])=>id).join(','));
+  if(step&&!last){
+    header.insertAdjacentHTML('beforeend','<button class="skip">Finish early</button>');
+    header.querySelector('button').onclick=finish;
+  }
+  // Prefer an icon already saved by Airspace, then request each site's icon.
+  // If a site blocks direct requests, Google's favicon service supplies a fallback.
+  main.querySelectorAll('[data-site]').forEach(button=>{
+    const site=starterSites.find(item=>item[0]===button.dataset.site);
+    const image=button.querySelector('.site-mark img'), mark=image.parentElement;
+    const origin=site[4], cached=prefs.starterIcons?.[origin];
+    const official=site[0]==='instagram'?'https://static.cdninstagram.com/rsrc.php/yr/r/rzWiSjZRxk5.webp':null;
+    const sources=[cached,official,origin+'/favicon.ico','https://www.google.com/s2/favicons?domain='+encodeURIComponent(new URL(origin).hostname)+'&sz=64'].filter(Boolean);
+    let index=0;
+    image.onload=()=>mark.classList.add('has-icon');
+    image.onerror=()=>{mark.classList.remove('has-icon');if(++index<sources.length)image.src=sources[index];};
+    image.src=sources[0];
+  });
+  function updateCount(){const note=main.querySelector('.selection-note');if(note)note.textContent=selectedSites.size+' selected · You can pin or unpin sites from the sidebar.';}
+  main.querySelectorAll('[data-site]').forEach(button=>button.onclick=()=>{
+    const id=button.dataset.site;
+    if(selectedSites.has(id))selectedSites.delete(id);else selectedSites.add(id);
+    const added=selectedSites.has(id);
+    const reactions={youtube:'YouTube! What do you like watching?',x:'X it is!',tiktok:'TikTok! Just one more video, right?',instagram:'Instagram — good choice!',spotify:'Spotify! What have you been listening to?',twitch:'Twitch! What do you like watching?'};
+    guideSay(added?reactions[id]:'No problem, we’ll leave '+starterSites.find(site=>site[0]===id)[1]+' out.',added&&(id==='tiktok'||id==='twitch')?'laugh':'happy',button);
+    button.setAttribute('aria-pressed',String(added));updateCount();
+  });
+  updateCount();
+  function move(delta){step+=delta;setup();apply();document.querySelector('#setup h1').focus();}
+  document.querySelector('#back').onclick=()=>step?move(-1):send('finish');
+  document.querySelector('.primary').onclick=()=>last?finish():move(1);
+  positionGuide();
+  const currentStep=step;
+  guideArrival=setTimeout(()=>{
+    if(step!==currentStep)return;
+    const target=main.querySelector('.setup-choice .select-trigger, .site-card, .tips, .setup-footer .primary');
+    guideSay(greeting,kind==='done'?'laugh':'happy',target);
+  },180);
+}
+
+const settingGroups=[
+  {id:'appearance',name:'Appearance',icon:'palette',description:'Choose how Airspace looks and feels.',rows:[
+    [1,'Theme','Color mode for Airspace.'],[2,'Accent color','Color for selections and controls.'],
+    [3,'Toolbar density','Adjust the height of the toolbar and tabs.'],[7,'Window material','Choose the Windows backdrop.'],
+    [14,'Show Home button','Add a shortcut to the homepage.',1,0],[6,'Navigation buttons','Show Back and Forward.',0,1],
+  ]},
+  {id:'tabs',name:'Home and startup',icon:'tabs',description:'Make the homepage yours.',rows:[
+    [10,'On startup','Choose the first view when Airspace opens.'],[4,'Wallpaper','Choose a built-in background or your own photo.'],
+    [29,'Wallpaper overlay','Adjust the shading over your wallpaper.'],[5,'Clock format','Pick a format or hide the clock.'],
+    [30,'Clock position','Place the clock higher or lower.'],[34,'Show seconds','Include seconds in the homepage clock.',1,0],[28,'Show date','Show the date on the homepage.',0,1],
+    [18,'Google search bar','Add a Google search field to the homepage.',1,0],
+  ],extra:'<a href="airspace://home/">Open homepage</a>'},
+  {id:'search',name:'Search and navigation',icon:'search',description:'Choose how searching works.',rows:[
+    [8,'Default search engine','Used by the address picker.'],[23,'Suggested sites','Show suggested sites in the address picker.',0,1],
+    [17,'History suggestions','Suggest previously visited pages in the address picker.',0,1],
+  ]},
+  {id:'downloads',name:'Downloads',icon:'download',description:'Choose where files go when you download them.',rows:[[13,'Ask where to save each file','Open a Save As dialog for each download.',0,1]],location:true},
+  {id:'privacy',name:'Privacy',icon:'shield',description:'Control what Airspace keeps on this device.',rows:[
+    [22,'Save browsing history','Record visits from now on. Turning this off does not erase existing history.',0,1],
+    [32,'Clear history on exit','Remove saved visits when Airspace closes normally.',1,0],
+    [33,'Clear site data on exit','After a normal exit, clear cookies, cache and site data before the next launch.',1,0],
+    [17,'History suggestions','Show saved visits in the address picker.',0,1],
+    [23,'Suggested sites','Show suggested sites in the address picker.',0,1],
+  ],extra:'<button id="clear-history">Clear history</button>'},
+  {id:'accessibility',name:'Accessibility',icon:'accessibility',description:'Adjust readability and motion.',rows:[
+    [15,'Reduce interface motion','Turn off Airspace interface animations.',1,0],
+    [19,'High-contrast interface','Increase contrast in Airspace controls and built-in pages.',1,0],
+    [20,'Interface text size','Increase text size in Airspace controls.'],
+    [21,'Strong focus outlines','Make keyboard focus more visible.',1,0],
+    [16,'Default page zoom','Set the default scale for website content.'],
+    [31,'Interface scrollbars','Show or hide scrollbars in Airspace controls; the address picker stays hidden.'],
+  ]},
+  {id:'ai',name:'Airspace AI',icon:'spark',description:'',rows:[
+    [24,'Enable Airspace AI','Download the runtime and models (up to about 3.5 GB) and start the local assistant. A compatible GPU is required.',0,1],
+    [25,'Allow browser actions','Allow the assistant to use browser controls.',0,1],
+    [26,'Allow page text','Allow page text or selections in future requests; browser actions may still see tab titles.',0,1],
+    [27,'Allow background web searches','Allow future requests to search the web for information.',0,1],
+  ],extra:'<button id="clear-ai-chat">Clear conversation</button>'},
+  {id:'reset',name:'Management and Reset',icon:'reset',description:'Manage Airspace data or run setup again.',rows:[],extra:'<button id="reset">Reset…</button>'},
+];
+
+function settingIcon(name){
+  const paths={
+    palette:'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4h1a6 6 0 0 0-3-14ZM7 10h.01M10 7h.01M15 7h.01M18 10h.01',
+    tabs:'M4 5h16v14H4zM4 9h16M8 5v4',
+    search:'M16 16l4 4M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
+    download:'M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4',
+    shield:'M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6l-8-3Z',
+    accessibility:'M12 5h.01M5 9l7 2 7-2m-7 2v4m0 0-4 6m4-6 4 6',
+    spark:'M12 3l2.3 6.7L21 12l-6.7 2.3L12 21l-2.3-6.7L3 12l6.7-2.3L12 3Z',
+    reset:'M4 11a8 8 0 1 1 2 7M4 5v6h6',
+    about:'M12 11v6m0-10h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z'
+  };
+  return '<svg class="settings-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[name]+'"/></svg>';
+}
+function settingRow(title,description,control){
+  return '<div class="setting-row"><span class="setting-text"><strong>'+title+'</strong><small>'+description+'</small></span>'+control+'</div>';
+}
+function optionRow([index,title,description,on,off]){
+  const control = on === undefined
+    ? customSelect(index,title)
+    : '<input type="checkbox" class="setting-switch" role="switch" aria-label="'+title+'" data-index="'+index+'" data-on="'+on+'" data-off="'+off+'">';
+  return settingRow(title,description,control);
+}
+function settings(){
+  const about=page==='about';
+  document.title=about?'About Airspace':'Settings';
+  const categories=settingGroups.map(group=>about
+    ? '<a href="airspace://settings/'+group.id+'">'+settingIcon(group.icon)+group.name+'</a>'
+    : '<button data-section="'+group.id+'">'+settingIcon(group.icon)+group.name+'</button>'
+  ).join('');
+  main.innerHTML='<div id="settings"><nav class="settings-nav" aria-label="Settings">'+
+    '<div class="brand"><img class="settings-icon" src="/airspace.png" alt="">Airspace Settings</div>'+categories+
+    '<a '+(about?'class="active" aria-current="page"':'')+' href="airspace://settings/about">'+settingIcon('about')+'About Airspace</a></nav>'+
+    '<section class="settings-content"></section></div>';
+  const section=main.querySelector('.settings-content');
+  if(about){
+    section.innerHTML='<h1>About Airspace</h1><div class="settings-card">'+
+      settingRow('Airspace '+prefs.version,'Early Beta Build - May be unstable! (C) 2026 Parallax Labs', '')+'</div>'+
+      '<h2>Credits</h2><div class="settings-card"><p>The Chromium Authors</p><p>Font Awesome</p><p>Field photography from Pexels</p>'+
+      ['6566987','15985736','27600632','34151777'].map((id,i)=>'<a class="row" href="https://www.pexels.com/photo/'+id+'/">'+prefs.options[4][2][i+1]+' · '+['Charl Durand','Andreas Ebner','Alex Moliski','Idean Azad'][i]+' ↗</a>').join('')+'</div>';
+    return;
+  }
+  section.innerHTML='<div class="settings-search">'+settingIcon('search')+
+    '<input type="search" placeholder="Search settings" aria-label="Search settings"></div>'+
+    '<h1 id="settings-heading"></h1><p class="settings-description" id="settings-description"></p><p id="status" role="status" hidden></p>'+
+    '<p id="no-settings-results" hidden>No matching settings.</p>'+
+    settingGroups.map(group=>{
+      let rows=group.rows.map(optionRow).join('');
+      if(group.location) rows=settingRow('Download location','<span id="download-folder"></span>',
+        '<div class="setting-row-actions"><button id="choose-download-folder">Change…</button><button id="reset-download-folder">Reset</button></div>')+rows;
+      if(group.id==='ai') rows+=settingRow('AI file location','<span id="ai-folder"></span><br>Existing files are not moved when you change this folder.','<button id="choose-ai-folder">Change…</button>')+settingRow('AI status','<span id="ai-status" role="status"></span>','');
+      if(group.id==='reset'){
+        rows+=settingRow('Workspaces','Create, switch, or customize workspaces from the sidebar.','<button id="manage-workspaces">Manage</button>');
+        rows+=settingRow('Downloads','Change the download location and save behavior.','<a href="airspace://settings/downloads">Manage</a>');
+        rows+=settingRow('Airspace AI','Manage assistant access and permissions.','<a href="airspace://settings/ai">Manage</a>');
+      }
+      if(group.extra){
+        const description = group.id==='privacy'?'Remove saved site visits and their suggestions.':
+          group.id==='ai'?'Remove the current in-memory conversation.':
+          group.id==='reset'?'Run setup again or choose which local data to remove.':'Preview homepage changes from Customize.';
+        rows+=settingRow(group.id==='privacy'?'Browsing history':group.id==='ai'?'Conversation':group.id==='reset'?'Manage browser data':'Customize the new tab',description,group.extra);
+      }
+      return '<div class="settings-group" data-group="'+group.id+'"><h2>'+group.name+'</h2><div class="settings-card">'+rows+'</div></div>';
+    }).join('')+
+    '<dialog id="history-confirm"><h2>Clear browsing history?</h2><p>Saved visits will be removed from both suggestion lists.</p><div class="row"><button id="history-cancel">Cancel</button><button id="history-clear" class="primary">Clear history</button></div></dialog>'+
+    `<dialog id="reset-confirm" class="reset-dialog"><h2>Management and Reset</h2><p>Run setup again without deleting data, or choose what to clear.</p>
+      <a class="reset-setup" href="airspace://welcome/">Run setup again <span aria-hidden="true">›</span></a>
+      <p id="reset-error" role="alert" hidden></p><div class="reset-actions"><button id="reset-all">Select everything</button><button id="reset-none">Clear selection</button></div>
+      <div class="reset-list">
+        <label><input type="checkbox" data-reset="preferences"><span><strong>Preferences and download location</strong><small>Restore Airspace settings to their defaults.</small></span></label>
+        <label><input type="checkbox" data-reset="history"><span><strong>Browsing history</strong><small>Remove saved visits and their suggestions.</small></span></label>
+        <label><input type="checkbox" data-reset="siteData"><span><strong>Cookies, cache and site data</strong><small>Cleared after you close all Airspace windows and reopen it.</small></span></label>
+        <label><input type="checkbox" data-reset="workspaces"><span><strong>Workspaces and pinned sites</strong><small>Remove saved workspaces and pins. Open tabs stay until closed.</small></span></label>
+        <label><input type="checkbox" data-reset="wallpaper"><span><strong>Imported wallpaper</strong><small>Delete the copy stored by Airspace.</small></span></label>
+        <label><input type="checkbox" data-reset="ai"><span><strong>AI cache and conversation</strong><small>Remove cached Airspace AI downloads and the current chat. Bundled and other user-supplied models are kept.</small></span></label>
+        <label><input type="checkbox" data-reset="downloads"><span><strong>Completed downloads list</strong><small>Downloaded files and active transfers are kept.</small></span></label>
+      </div><p class="reset-note">Your installed application, downloaded files, and user-supplied models are kept. Site data requires closing all Airspace windows and reopening.</p>
+      <div class="row"><button id="reset-cancel">Cancel</button><button id="reset-review" class="primary">Review selected</button></div></dialog>
+    <dialog id="reset-final"><h2>Delete selected data?</h2><p id="reset-summary"></p><p>This cannot be undone. Site data is cleared after closing all Airspace windows and reopening.</p><div class="row"><button id="reset-back">Back</button><button id="reset-apply" class="primary">Delete selected data</button></div></dialog>`;
+  const search=section.querySelector('input[type=search]');
+  const route=location.pathname.slice(1);
+  let current=settingGroups.some(group=>group.id===route)?route:'appearance';
+  const showGroup=()=>{
+    const query=search.value.trim().toLowerCase();
+    const group=settingGroups.find(item=>item.id===current);
+    document.querySelector('#settings-heading').textContent=query?'Search results':group.name;
+    document.querySelector('#settings-description').textContent=query?'':group.description;
+    let count=0;
+    for(const card of section.querySelectorAll('.settings-group')){
+      const same=card.dataset.group===current;
+      const heading=card.querySelector('h2');
+      heading.hidden=!query;
+      let matched=false;
+      for(const row of card.querySelectorAll('.setting-row')) {
+        row.hidden=!!query&&!query.split(/\s+/).every(word=>(heading.textContent+' '+row.textContent).toLowerCase().includes(word));
+        matched ||= !row.hidden;
+      }
+      card.hidden=query?!matched:!same;
+      if(!card.hidden)count++;
+    }
+    section.querySelector('#no-settings-results').hidden=!!count;
+    for(const link of main.querySelectorAll('[data-section]')){
+      if(!query&&link.dataset.section===current)link.setAttribute('aria-current','true');
+      else link.removeAttribute('aria-current');
+    }
+  };
+  search.oninput=showGroup;
+  for(const link of main.querySelectorAll('[data-section]')){
+    link.onclick=()=>{current=link.dataset.section;search.value='';showGroup();scrollTo(0,0)};
+  }
+  const historyDialog=section.querySelector('#history-confirm');
+  document.querySelector('#clear-history').onclick=()=>historyDialog.showModal();
+  document.querySelector('#history-cancel').onclick=()=>historyDialog.close();
+  document.querySelector('#history-clear').onclick=()=>{historyDialog.close();send('clearHistory')};
+  const resetDialog=section.querySelector('#reset-confirm'),finalDialog=section.querySelector('#reset-final');
+  const resetChecks=Array.from(section.querySelectorAll('[data-reset]'));
+  document.querySelector('#reset').onclick=()=>resetDialog.showModal();
+  document.querySelector('#reset-cancel').onclick=()=>resetDialog.close();
+  document.querySelector('#reset-all').onclick=()=>resetChecks.forEach(box=>box.checked=true);
+  document.querySelector('#reset-none').onclick=()=>resetChecks.forEach(box=>box.checked=false);
+  document.querySelector('#reset-review').onclick=()=>{
+    const selected=resetChecks.filter(box=>box.checked);
+    if(!selected.length){const error=document.querySelector('#reset-error');error.hidden=false;error.textContent='Choose at least one item.';return;}
+    document.querySelector('#reset-error').hidden=true;
+    document.querySelector('#reset-summary').textContent='Selected: '+selected.map(box=>box.closest('label').querySelector('strong').textContent).join(', ')+'.';
+    resetDialog.close();finalDialog.showModal();
+  };
+  document.querySelector('#reset-back').onclick=()=>{finalDialog.close();resetDialog.showModal()};
+  document.querySelector('#reset-apply').onclick=()=>{
+    const selected=resetChecks.filter(box=>box.checked).map(box=>box.dataset.reset);
+    finalDialog.close();send('resetData',JSON.stringify(selected));
+  };
+  document.querySelector('#choose-download-folder').onclick=()=>send('downloadFolder');
+  document.querySelector('#reset-download-folder').onclick=()=>send('resetDownloadFolder');
+  document.querySelector('#choose-ai-folder').onclick=()=>send('aiFolder');
+  document.querySelector('#clear-ai-chat').onclick=()=>send('clearAiChat');
+  document.querySelector('#manage-workspaces').onclick=()=>send('manageWorkspaces');
+  showGroup();
+}
+function apply(){
+  document.body.classList.toggle('light',prefs.options[1][1]===1);
+  document.body.classList.toggle('reduce-motion',prefs.reduceMotion);
+  document.body.classList.toggle('high-contrast',prefs.options[19][1]===1);
+  document.body.classList.toggle('strong-focus',prefs.options[21][1]===1);
+  document.body.classList.toggle('hide-scrollbars',prefs.options[31][1]===1);
+  document.body.dataset.uiText=prefs.options[20][1];
+  document.body.dataset.homeOverlay=prefs.options[29][1];
+  document.body.dataset.clockPosition=prefs.options[30][1];
+  const folder=document.querySelector('#download-folder');
+  if(folder)folder.textContent=prefs.downloadFolder;
+  const aiFolder=document.querySelector('#ai-folder'),aiStatus=document.querySelector('#ai-status');
+  if(aiFolder)aiFolder.textContent=prefs.aiFolder||'';
+  if(aiStatus)aiStatus.textContent=prefs.aiStatus||'';
+  for(const toggle of document.querySelectorAll('.setting-switch')){
+    toggle.checked=prefs.options[toggle.dataset.index][1]===Number(toggle.dataset.on);
+  }
+  document.body.style.setProperty('--accent',prefs.accent);
+  syncDropdowns();
+  for(const card of main.querySelectorAll('[data-photo]'))card.setAttribute('aria-pressed',String(+card.dataset.photo===prefs.options[4][1]));
+  if(page==='home')syncCustomizer();
+  const status=document.querySelector('#status');
+  if(status){
+    const pending=prefs.siteResetFailed?'Site data could not be cleared. Check folder permissions and restart Airspace.':prefs.pendingSiteReset?'Site data will be cleared after all Airspace windows are closed and reopened.':'';
+    status.textContent=[prefs.status,pending && !prefs.status?.includes('site data')?pending:''].filter(Boolean).join(' ');
+    status.hidden=!status.textContent;
+  }
+  tick();
+}
+window.preferencesChanged=data=>{
+  const first=!prefs;
+  prefs=data;
+  if(first && page==='welcome' && Array.isArray(data.starterSites))selectedSites=new Set(data.starterSites);
+  if(first)({home,welcome:setup,settings,about:settings})[page]();
+  apply();
+};
+setInterval(tick,15000);
+setInterval(()=>{if(prefs?.options[34][1]===1)tick()},1000);
+</script>
+</html>
