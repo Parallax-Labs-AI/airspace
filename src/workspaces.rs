@@ -7,6 +7,7 @@ pub(super) struct Workspace {
     pub name: String,
     pub theme: usize,
     pub accent: usize,
+    pub custom_accent: u32,
     pub wallpaper: usize,
     pub home: String,
     pub pinned: Vec<String>,
@@ -20,6 +21,7 @@ impl Workspace {
             name,
             theme,
             accent,
+            custom_accent: 0xb0dc86,
             wallpaper,
             home: "airspace://home/".into(),
             pinned: Vec::new(),
@@ -42,7 +44,7 @@ impl Workspace {
         urls
     }
     pub fn json(&self) -> Value {
-        json!({"id":self.id,"name":self.name,"theme":self.theme,"accent":self.accent,"wallpaper":self.wallpaper,"home":self.home,"pinned":self.pinned,"openPinnedOnStartup":self.open_pinned_on_startup,"startup":self.startup})
+        json!({"id":self.id,"name":self.name,"theme":self.theme,"accent":self.accent,"customAccent":self.custom_accent,"wallpaper":self.wallpaper,"home":self.home,"pinned":self.pinned,"openPinnedOnStartup":self.open_pinned_on_startup,"startup":self.startup})
     }
     pub fn from_json(v: &Value) -> Option<Self> {
         let id = u32::try_from(v["id"].as_u64()?).ok()?;
@@ -70,8 +72,9 @@ impl Workspace {
             id,
             name: name.into(),
             theme: v["theme"].as_u64().unwrap_or(0).min(1) as usize,
-            accent: v["accent"].as_u64().unwrap_or(0).min(4) as usize,
-            wallpaper: v["wallpaper"].as_u64().unwrap_or(0).min(16) as usize,
+            accent: v["accent"].as_u64().unwrap_or(0).min(5) as usize,
+            custom_accent: v["customAccent"].as_u64().unwrap_or(0xb0dc86).min(0xffffff) as u32,
+            wallpaper: v["wallpaper"].as_u64().unwrap_or(0).min(20) as usize,
             home,
             pinned: urls("pinned"),
             open_pinned_on_startup: v["openPinnedOnStartup"].as_bool().unwrap_or(false),

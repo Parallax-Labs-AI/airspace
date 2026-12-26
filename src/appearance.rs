@@ -39,10 +39,14 @@ pub(super) enum Choice {
     ClearHistoryOnExit,
     ClearSiteDataOnExit,
     ClockSeconds,
+    SurfaceStyle,
+    TintStrength,
+    SidebarFinish,
+    MemoryControl,
 }
 
 impl Choice {
-    pub(super) const ALL: [Self; 35] = [
+    pub(super) const ALL: [Self; 39] = [
         Self::LegacyTabs,
         Self::Theme,
         Self::Accent,
@@ -78,6 +82,10 @@ impl Choice {
         Self::ClearHistoryOnExit,
         Self::ClearSiteDataOnExit,
         Self::ClockSeconds,
+        Self::SurfaceStyle,
+        Self::TintStrength,
+        Self::SidebarFinish,
+        Self::MemoryControl,
     ];
 
     fn key(self) -> &'static str {
@@ -104,6 +112,10 @@ impl Choice {
             Self::ClearHistoryOnExit => "clear_history_on_exit",
             Self::ClearSiteDataOnExit => "clear_site_data_on_exit",
             Self::ClockSeconds => "clock_seconds",
+            Self::SurfaceStyle => "surface_style",
+            Self::TintStrength => "tint_strength",
+            Self::SidebarFinish => "sidebar_finish",
+            Self::MemoryControl => "memory_control",
             Self::LegacyTabs => "tabs",
             Self::Theme => "theme",
             Self::Accent => "accent",
@@ -143,9 +155,13 @@ impl Choice {
             Self::Scrollbars => &["Visible", "Hidden"],
             Self::ClearHistoryOnExit | Self::ClearSiteDataOnExit => &["Off", "On"],
             Self::ClockSeconds => &["Hidden", "Shown"],
+            Self::SurfaceStyle => &["Blend", "Accent", "Wallpaper"],
+            Self::TintStrength => &["Soft", "Balanced", "Vibrant"],
+            Self::SidebarFinish => &["Gradient", "Solid"],
+            Self::MemoryControl => &["On", "Off"],
             Self::LegacyTabs => &["Vertical"],
             Self::Theme => &["Dark", "Light"],
-            Self::Accent => &["Jade", "Citrus", "Rose", "Pine", "Slate"],
+            Self::Accent => &["Jade", "Citrus", "Rose", "Pine", "Slate", "Custom"],
             Self::Density => &["Comfortable", "Compact"],
             Self::Wallpaper | Self::LastWallpaper => &[
                 "Daily fields",
@@ -155,16 +171,20 @@ impl Choice {
                 "Golden wheat",
                 "Plain",
                 "My photo",
-                "Dawn Ridge",
-                "Quiet Coast",
-                "Desert Glow",
-                "Pine Valley",
-                "Moonlit Peaks",
-                "Lavender Hills",
-                "Amber Dunes",
-                "Misty Fjord",
-                "Rose Horizon",
-                "Emerald Lake",
+                "Quiet Mountains",
+                "Mountain Tree",
+                "Mountain Peaks",
+                "Lake Reflection",
+                "Misty Mountains",
+                "Sunlit Forest",
+                "Sunset Hills",
+                "Desert Dunes",
+                "Mountain Path",
+                "Golden Countryside",
+                "Alpine Forest",
+                "Coastal Sunset",
+                "Irish Lake",
+                "Mountain Reflection",
             ],
             Self::Clock | Self::LastClock => &["Local time", "24-hour", "Hidden"],
             Self::Navigation => &["Shown", "Hidden"],
@@ -199,6 +219,10 @@ impl Choice {
             Self::ClearHistoryOnExit => "Clear history on exit",
             Self::ClearSiteDataOnExit => "Clear site data on exit",
             Self::ClockSeconds => "Clock seconds",
+            Self::SurfaceStyle => "Browser color source",
+            Self::TintStrength => "Color intensity",
+            Self::SidebarFinish => "Sidebar finish",
+            Self::MemoryControl => "Background memory cleanup",
             Self::LegacyTabs => "Tab layout",
             Self::Theme => "Theme",
             Self::Accent => "Accent",
@@ -215,13 +239,14 @@ impl Choice {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Preferences([usize; 35]);
+pub(super) struct Preferences([usize; 39], u32);
 
 impl Default for Preferences {
     fn default() -> Self {
-        let mut values = [0; 35];
+        let mut values = [0; 39];
         values[Choice::AiEnabled as usize] = 1;
-        Self(values)
+        values[Choice::TintStrength as usize] = 1;
+        Self(values, 0xb0dc86)
     }
 }
 
@@ -232,6 +257,14 @@ impl Preferences {
             return prefs;
         };
         for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
+            if key == "custom_accent" {
+                if let Ok(rgb) = u32::from_str_radix(value.trim_start_matches('#'), 16) {
+                    if rgb <= 0xffffff {
+                        prefs.1 = rgb;
+                    }
+                }
+                continue;
+            }
             if let Some(choice) = Choice::ALL.into_iter().find(|choice| choice.key() == key) {
                 if let Some(index) = choice.options().iter().position(|option| *option == value) {
                     prefs.0[choice as usize] = index;
@@ -246,9 +279,12 @@ impl Preferences {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
-        let text = Choice::ALL.map(|choice| format!("{}={}\n", choice.key(), self.label(choice)));
+        let mut text = Choice::ALL
+            .map(|choice| format!("{}={}\n", choice.key(), self.label(choice)))
+            .concat();
+        text.push_str(&format!("custom_accent={:06x}\n", self.1));
         let temporary = path.with_extension("tmp");
-        fs::write(&temporary, text.concat())?;
+        fs::write(&temporary, text)?;
         fs::rename(temporary, path)
     }
 
@@ -270,6 +306,12 @@ impl Preferences {
     pub(super) fn get(self, choice: Choice) -> usize {
         self.0[choice as usize]
     }
+    pub(super) fn custom_accent(self) -> u32 {
+        self.1
+    }
+    pub(super) fn set_custom_accent(&mut self, rgb: u32) {
+        self.1 = rgb & 0xffffff;
+    }
 
     pub(super) fn label(self, choice: Choice) -> &'static str {
         choice.options()[self.get(choice)]
@@ -288,7 +330,11 @@ impl Preferences {
         } else {
             [0xff087c69, 0xffaa510b, 0xffbd4561, 0xff477330, 0xff535e63]
         };
-        let accent = colors[self.get(Choice::Accent)];
+        let accent = if self.get(Choice::Accent) == 5 {
+            0xff000000 | self.1
+        } else {
+            colors[self.get(Choice::Accent)]
+        };
         Palette { base, accent }
     }
 }
@@ -315,9 +361,12 @@ mod tests {
         let mut prefs = Preferences::default();
         assert_eq!(prefs.get(Choice::HomeSearch), 0);
         assert_eq!(prefs.get(Choice::AiEnabled), 1);
+        prefs.set_custom_accent(0xff55aa);
+        prefs.set(Choice::Accent, 5);
+        assert_eq!(prefs.palette().accent & 0xffffff, 0xff55aa);
         assert_eq!(prefs.get(Choice::ClearHistoryOnExit), 0);
         assert_eq!(prefs.get(Choice::ClearSiteDataOnExit), 0);
-        assert_eq!(Choice::Wallpaper.options().len(), 17);
+        assert_eq!(Choice::Wallpaper.options().len(), 21);
         prefs.set(Choice::Wallpaper, 16);
         prefs.set(Choice::Wallpaper, 5);
         assert_eq!(prefs.get(Choice::LastWallpaper), 16);

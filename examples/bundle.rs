@@ -15,6 +15,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         output.join("fontawesome-LICENSE.txt"),
         include_bytes!("../src/assets/fontawesome-LICENSE.txt"),
     )?;
+    std::fs::write(
+        output.join("pdfjs-LICENSE.txt"),
+        include_bytes!("../src/assets/pdfjs/LICENSE"),
+    )?;
     println!("Run {}", bundle.display());
     Ok(())
 }

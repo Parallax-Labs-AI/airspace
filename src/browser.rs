@@ -8,7 +8,7 @@ use cef::*;
 use serde_json::json;
 
 use crate::appearance::{Choice, Preferences};
-use crate::internal::{self, ABOUT, DOWNLOAD_SETTINGS, HOME, SETTINGS, WELCOME};
+use crate::internal::{self, ABOUT, DOWNLOAD_SETTINGS, HISTORY, HOME, SETTINGS, WELCOME};
 
 const DATA: &str = "data:text/html;charset=utf-8;base64,";
 const COMMAND: &str = "https://airspace.invalid/command/";
@@ -28,6 +28,7 @@ fn protocol_action(uri: &str) -> Option<&'static str> {
         "settings" => Some("settings"),
         "settings/about" | "about" => Some("about"),
         "downloads" => Some("downloads"),
+        "history" => Some("history"),
         "ai" => Some("ai"),
         "new-tab" => Some("newThenPick"),
         _ => None,
@@ -42,6 +43,17 @@ fn launch_action(args: impl IntoIterator<Item = String>) -> (&'static str, Strin
         if is_web_address(&arg) && url::Url::parse(&arg).is_ok_and(|u| u.host_str().is_some()) {
             return ("navigate", arg);
         }
+        let path = std::path::Path::new(&arg);
+        if path.is_absolute()
+            && path.is_file()
+            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                ["htm", "html", "xhtml", "xht", "pdf"]
+                    .iter()
+                    .any(|allowed| e.eq_ignore_ascii_case(allowed))
+            })
+        {
+            return ("openExternalFile", arg);
+        }
     }
     ("activate", String::new())
 }
@@ -50,6 +62,7 @@ fn launch_action(args: impl IntoIterator<Item = String>) -> (&'static str, Strin
 enum Pane {
     Top,
     InspectorControls,
+    InspectorHeader,
     Side,
     Assistant,
     AssistantReply,
@@ -57,6 +70,7 @@ enum Pane {
     Menu,
     Picker,
     Downloads,
+    Context,
 }
 
 impl Pane {
@@ -64,6 +78,7 @@ impl Pane {
         match self {
             Self::Top => "top",
             Self::InspectorControls => "inspector-controls",
+            Self::InspectorHeader => "inspector-header",
             Self::Side => "side",
             Self::Assistant => "assistant",
             Self::AssistantReply => "assistant-reply",
@@ -71,6 +86,7 @@ impl Pane {
             Self::Menu => "menu",
             Self::Picker => "picker",
             Self::Downloads => "downloads",
+            Self::Context => "context",
         }
     }
 }
@@ -87,6 +103,9 @@ struct Tab {
     placeholder: bool,
     favicon: Option<String>,
     document: u64,
+    zoom: Option<f64>,
+    last_active: std::time::Instant,
+    last_cleanup: Option<std::time::Instant>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -204,7 +223,13 @@ fn blend_over(base: u32, over: u32) -> u32 {
 
 fn frame_surface(prefs: Preferences) -> u32 {
     let palette = prefs.palette();
-    blend_over(palette.base, 0x0c00_0000 | (palette.accent & 0x00ff_ffff))
+    let strength = [0x20, 0x50, 0x80][prefs.get(Choice::TintStrength)];
+    let alpha = if prefs.get(Choice::SurfaceStyle) == 2 {
+        0x0c
+    } else {
+        strength
+    };
+    blend_over(palette.base, (alpha << 24) | (palette.accent & 0x00ff_ffff))
 }
 
 wrap_button_delegate! {
@@ -224,18 +249,26 @@ struct Shell {
     sidebar_corner_colors: Cell<Option<(u32, u32)>>,
     inspector: Panel,
     inspector_controls: Panel,
+    inspector_content: Panel,
+    inspector_header: Panel,
     inspector_pages: Panel,
     inspector_width: Rc<Cell<i32>>,
     inspectors: RefCell<Vec<(u32, Window)>>,
     pages: Panel,
     chrome: RefCell<Vec<(Pane, BrowserView)>>,
     tabs: RefCell<Vec<Tab>>,
+    pdf_requests: RefCell<std::collections::HashMap<u32, (u64, Urlrequest)>>,
+    pdf_sequence: Cell<u64>,
     workspaces: RefCell<crate::workspaces::Workspaces>,
     workspace_active: RefCell<std::collections::HashMap<u32, u32>>,
     closing: Cell<bool>,
     active: Cell<Option<u32>>,
     fullscreen_tab: Cell<Option<u32>>,
     picker_overlay: RefCell<Option<OverlayController>>,
+    context_overlay: RefCell<Option<OverlayController>>,
+    context_callback: RefCell<Option<RunContextMenuCallback>>,
+    context_items: RefCell<Vec<serde_json::Value>>,
+    context_commands: RefCell<std::collections::HashSet<i32>>,
     picker_visible: Cell<bool>,
     picker_target: Cell<Option<u32>>,
     picker_editing: Cell<bool>,
@@ -266,6 +299,9 @@ struct Shell {
     ai_continuing: Cell<bool>,
     history: RefCell<crate::history::History>,
     history_dirty: Cell<bool>,
+    recently_closed: RefCell<crate::recent::RecentlyClosed>,
+    closing_tabs: RefCell<Vec<crate::recent::ClosedTab>>,
+    last_ui_cleanup: Cell<std::time::Instant>,
     sync_scheduled: Cell<bool>,
     photo_revision: Cell<u32>,
     settings_status: Cell<&'static str>,
@@ -282,7 +318,7 @@ wrap_app! {
     impl App {
         fn on_register_custom_schemes(&self, registrar:Option<&mut SchemeRegistrar>){
             if let Some(r)=registrar{
-                r.add_custom_scheme(Some(&CefString::from("airspace")), SchemeOptions::STANDARD.get_raw() | SchemeOptions::SECURE.get_raw() | SchemeOptions::DISPLAY_ISOLATED.get_raw());
+                r.add_custom_scheme(Some(&CefString::from("airspace")), SchemeOptions::STANDARD.get_raw() | SchemeOptions::SECURE.get_raw() | SchemeOptions::DISPLAY_ISOLATED.get_raw() | SchemeOptions::FETCH_ENABLED.get_raw());
             }
         }
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -317,6 +353,96 @@ wrap_browser_process_handler! {
 }
 
 impl Shell {
+    fn hide_context(&self, chosen: Option<i32>) {
+        let callback = self.context_callback.borrow_mut().take();
+        if let Some(overlay) = self.context_overlay.borrow().as_ref() {
+            overlay.set_visible(0);
+        }
+        if let Some(callback) = callback {
+            if let Some(id) = chosen.filter(|id| self.context_commands.borrow().contains(id)) {
+                callback.cont(id, EventFlags::default());
+            } else {
+                callback.cancel();
+            }
+        }
+        self.context_commands.borrow_mut().clear();
+    }
+
+    fn show_context(
+        self: &Rc<Self>,
+        point: Point,
+        items: Vec<serde_json::Value>,
+        commands: std::collections::HashSet<i32>,
+        callback: RunContextMenuCallback,
+    ) -> bool {
+        self.hide_context(None);
+        let Some(window) = self.root.window() else {
+            return false;
+        };
+        if self.context_overlay.borrow().is_none() {
+            let Some(view) = self.create_chrome(Pane::Context) else {
+                return false;
+            };
+            view.set_background_color(0);
+            let mut overlay = View::from(&view);
+            let Some(controller) =
+                window.add_overlay_view(Some(&mut overlay), DockingMode::CUSTOM, 1)
+            else {
+                return false;
+            };
+            controller.set_visible(0);
+            *self.context_overlay.borrow_mut() = Some(controller);
+        }
+        let client = window.client_area_bounds_in_screen();
+        let longest = items
+            .iter()
+            .map(|item| {
+                item["label"]
+                    .as_str()
+                    .map_or(0, |label| label.chars().count())
+                    + item["shortcut"]
+                        .as_str()
+                        .map_or(0, |key| key.chars().count() + 3)
+            })
+            .max()
+            .unwrap_or(18);
+        let width = ((longest as i32) * 7 + 48)
+            .clamp(180, 300)
+            .min(client.width.max(1));
+        let content_height = items
+            .iter()
+            .map(|item| {
+                if item["separator"].as_bool() == Some(true) {
+                    9
+                } else if item["heading"].as_bool() == Some(true) {
+                    25
+                } else {
+                    34
+                }
+            })
+            .sum::<i32>()
+            + 14;
+        let height = content_height.clamp(48, client.height.min(520).max(48));
+        let x = point.x.clamp(0, (client.width - width).max(0));
+        let y = point.y.clamp(0, (client.height - height).max(0));
+        *self.context_items.borrow_mut() = items;
+        *self.context_commands.borrow_mut() = commands;
+        *self.context_callback.borrow_mut() = Some(callback);
+        if let Some(overlay) = self.context_overlay.borrow().as_ref() {
+            overlay.set_bounds(Some(&Rect {
+                x,
+                y,
+                width,
+                height,
+            }));
+            overlay.set_visible(1);
+        }
+        self.sync();
+        if let Some(view) = self.chrome_view(Pane::Context) {
+            view.request_focus();
+        }
+        true
+    }
     fn set_page_fullscreen(&self, id: u32, fullscreen: bool) {
         if fullscreen {
             if self.active.get() != Some(id) {
@@ -350,6 +476,7 @@ impl Shell {
             let workspace = workspaces.current();
             prefs.set(Choice::Theme, workspace.theme);
             prefs.set(Choice::Accent, workspace.accent);
+            prefs.set_custom_accent(workspace.custom_accent);
             prefs.set(Choice::Wallpaper, workspace.wallpaper);
         }
         let preferences = Rc::new(Cell::new(prefs));
@@ -379,17 +506,25 @@ impl Shell {
             fullscreen_tab: Cell::new(None),
             inspector,
             inspector_controls,
+            inspector_content: panel_create(None)?,
+            inspector_header: panel_create(Some(&mut InspectorHeaderSize::new()))?,
             inspector_pages: panel_create(None)?,
             inspector_width,
             inspectors: RefCell::default(),
             pages,
             chrome: RefCell::new(Vec::new()),
             tabs: RefCell::new(Vec::new()),
+            pdf_requests: RefCell::default(),
+            pdf_sequence: Cell::new(0),
             workspaces: RefCell::new(workspaces),
             workspace_active: RefCell::default(),
             closing: Cell::new(false),
             active: Cell::new(None),
             picker_overlay: RefCell::default(),
+            context_overlay: RefCell::default(),
+            context_callback: RefCell::default(),
+            context_items: RefCell::default(),
+            context_commands: RefCell::default(),
             picker_visible: Cell::new(false),
             picker_target: Cell::new(None),
             picker_editing: Cell::new(false),
@@ -420,6 +555,17 @@ impl Shell {
             ai_continuing: Cell::new(false),
             history: RefCell::new(crate::history::History::load()),
             history_dirty: Cell::new(false),
+            recently_closed: RefCell::new(
+                if prefs.get(Choice::RecordHistory) == 0
+                    && prefs.get(Choice::ClearHistoryOnExit) == 0
+                {
+                    crate::recent::RecentlyClosed::load()
+                } else {
+                    crate::recent::RecentlyClosed::default()
+                },
+            ),
+            closing_tabs: RefCell::default(),
+            last_ui_cleanup: Cell::new(std::time::Instant::now()),
             sync_scheduled: Cell::new(false),
             photo_revision: Cell::new(0),
             settings_status: Cell::new(""),
@@ -444,11 +590,18 @@ impl Shell {
         add(&self.body, View::from(&self.side));
         add_flex(&self.body, &body, View::from(&self.pages));
         add(&self.body, View::from(&self.inspector));
-        let inspector = layout(&self.inspector, false)?;
+        let inspector = layout(&self.inspector, true)?;
         add(&self.inspector, View::from(&self.inspector_controls));
         add_flex(
             &self.inspector,
             &inspector,
+            View::from(&self.inspector_content),
+        );
+        let inspector_content = layout(&self.inspector_content, false)?;
+        add(&self.inspector_content, View::from(&self.inspector_header));
+        add_flex(
+            &self.inspector_content,
+            &inspector_content,
             View::from(&self.inspector_pages),
         );
         self.inspector.set_visible(0);
@@ -457,6 +610,7 @@ impl Shell {
             &self.side,
             &self.pages,
             &self.inspector_controls,
+            &self.inspector_header,
             &self.inspector_pages,
         ] {
             panel.set_to_fill_layout()?;
@@ -523,6 +677,13 @@ impl Shell {
         }
         self.root.layout();
         self.position_page_corners();
+        let color = format!("#{:06x}", prefs.palette().accent & 0xffffff);
+        for tab in self.tabs.borrow().iter() {
+            run_script(
+                &tab.view,
+                &format!("window.__airspaceSetAccent?.({});", json!(color)),
+            );
+        }
         self.sync();
     }
 
@@ -534,8 +695,7 @@ impl Shell {
         let palette = prefs.palette();
         use crate::local_ai::Status;
         let ai_runtime = self.ai.status();
-        let ai_available =
-            prefs.get(Choice::AiEnabled) == 0 && matches!(ai_runtime, Status::Ready(_));
+        let ai_available = prefs.get(Choice::AiEnabled) == 0;
         let state = json!({
             "aiAvailable": ai_available,
             "maximized": self.root.window().is_some_and(|w|w.is_maximized()!=0),
@@ -547,6 +707,7 @@ impl Shell {
             "suggestedSites": prefs.get(Choice::SuggestedSites)==0,
             "hasPhoto": internal::has_photo(),
             "accent": format!("#{:06x}", palette.accent & 0xffffff),
+            "surfaceStyle":prefs.get(Choice::SurfaceStyle),"tintStrength":prefs.get(Choice::TintStrength),"sidebarFinish":prefs.get(Choice::SidebarFinish),
             "base": format!("#{:06x}", palette.base & 0xffffff),
             "frame": format!("#{:06x}", frame_surface(prefs) & 0xffffff),
             "compact": prefs.get(Choice::Density) != 0,
@@ -576,11 +737,15 @@ impl Shell {
             if *pane == Pane::InspectorControls {
                 data["inspectorWidth"] = json!(self.inspector_width.get());
             }
+            if *pane == Pane::Context {
+                data["contextItems"] = json!(*self.context_items.borrow());
+            }
             if matches!(pane, Pane::Assistant | Pane::AssistantReply) {
                 let chat = self.chat.borrow();
                 let image = self.ai_image.borrow();
                 let (quant, startup) = match &ai_runtime {
                     Status::Ready(quant) => (*quant, ""),
+                    Status::Idle => ("", "Airspace AI will start when opened."),
                     Status::Starting(message) | Status::Disabled(message) => ("", message.as_str()),
                 };
                 let status = self.ai_status.borrow();
@@ -916,6 +1081,11 @@ impl Shell {
                     self.new_tab(Some(value));
                 }
             }
+            "openExternalFile" => {
+                if let Some(url) = internal::authorize_local_file(std::path::Path::new(value)) {
+                    self.new_tab(Some(&url));
+                }
+            }
             "blank" => {
                 let target = self.picker_target.take();
                 self.dismiss(Pane::Picker);
@@ -974,10 +1144,17 @@ impl Shell {
                 self.navigate(&home);
             }
             "clearHistory" => {
-                let status = if self.history.borrow_mut().clear().is_ok() {
+                self.recently_closed.borrow_mut().clear();
+                let recent_cleared = crate::recent::RecentlyClosed::clear_file().is_ok();
+                let cleared = { self.history.borrow_mut().clear().is_ok() };
+                let status = if cleared {
                     self.history_dirty.set(false);
                     self.publish_history_to_chrome();
-                    "Browsing history cleared."
+                    if recent_cleared {
+                        "Browsing history cleared."
+                    } else {
+                        "Browsing history cleared, but recently closed tabs could not be removed."
+                    }
                 } else {
                     "Could not clear browsing history."
                 };
@@ -1032,6 +1209,9 @@ impl Shell {
                 }
             }
             "downloads" => self.popup(Pane::Downloads),
+            "history" => {
+                self.new_tab(Some(HISTORY));
+            }
             "downloadFolder" => {
                 if let Some(host) = self
                     .current()
@@ -1051,22 +1231,21 @@ impl Shell {
                 }
             }
             "aiFolder" => {
-                if let Some(host) = self
-                    .current()
-                    .and_then(|tab| tab.view.browser())
-                    .and_then(|b| b.host())
+                if let Some(folder) = self
+                    .root
+                    .window()
+                    .and_then(|window| crate::windows::choose_folder(&window))
                 {
-                    let folder =
-                        CefString::from(crate::local_ai::ai_folder().to_string_lossy().as_ref());
-                    host.run_file_dialog(
-                        FileDialogMode::OPEN_FOLDER,
-                        Some(&CefString::from("Choose where to store Airspace AI files")),
-                        Some(&folder),
-                        None,
-                        Some(&mut SetAiFolder::new(Rc::downgrade(self))),
-                    );
+                    self.set_ai_folder(folder);
                 }
             }
+            "contextChoose" => {
+                if let Ok(id) = value.parse::<i32>() {
+                    self.hide_context(Some(id));
+                }
+            }
+            "contextDismiss" => self.hide_context(None),
+            "defaultBrowser" => crate::windows::open_default_apps(),
             "sideCorners" => {
                 let colors = value.split_once(',').and_then(|(top, bottom)| {
                     if top.len() != 6 || bottom.len() != 6 {
@@ -1102,29 +1281,31 @@ impl Shell {
                     self.update_workspace(updated);
                 }
             }
-            "workspaceDelete" => self.delete_workspace(),
+            "workspaceDelete" => {
+                if let Ok(id) = value.parse::<u32>() {
+                    self.delete_workspace(id);
+                }
+            }
             "resetDownloadFolder" => self.set_download_folder(crate::downloads::default_folder()),
             "devtools" => self.inspect(None),
             "inspectorClose" => {
-                if let Some(host) = self
-                    .current()
-                    .and_then(|tab| tab.view.browser())
-                    .and_then(|b| b.host())
-                {
-                    host.close_dev_tools();
+                if let Some(tab) = self.active.get() {
+                    self.close_inspector(tab);
                 }
             }
             "inspectorWidth" => {
                 if let Ok(width) = value.parse::<i32>() {
                     let width = width
-                        .clamp(300, 720)
+                        .max(300)
                         .min((self.root.bounds().width - 340).max(300));
                     self.inspector_width.set(width);
                     self.layout_inspector();
-                    if let Some(path) = inspector_width_path() {
-                        let _ = std::fs::write(path, width.to_string());
-                    }
                     self.sync();
+                }
+            }
+            "inspectorWidthSave" => {
+                if let Some(path) = inspector_width_path() {
+                    let _ = std::fs::write(path, self.inspector_width.get().to_string());
                 }
             }
             "pageSource" => self.view_page_source(),
@@ -1209,9 +1390,7 @@ impl Shell {
             "aiPage" => self.open_ai(value, "", true),
             "closeAi" => self.dismiss(Pane::Assistant),
             "toggleAi" => {
-                if self.preferences.get().get(Choice::AiEnabled) != 0
-                    || !matches!(self.ai.status(), crate::local_ai::Status::Ready(_))
-                {
+                if self.preferences.get().get(Choice::AiEnabled) != 0 {
                     return;
                 }
                 if self.ai_visible.get() {
@@ -1296,8 +1475,7 @@ impl Shell {
                     if matches!(choice, Choice::AiEnabled) && previous != prefs.get(*choice) {
                         self.hide_assistant();
                         if prefs.get(Choice::AiEnabled) == 0 {
-                            self.ai.start();
-                            self.poll_ai_startup();
+                            self.ai.idle();
                         } else {
                             self.ai.stop();
                         }
@@ -1317,6 +1495,19 @@ impl Shell {
                         self.pending_prompt.borrow_mut().take();
                         self.reply.borrow_mut().take();
                     }
+                    self.save_preferences();
+                    self.refresh();
+                }
+            }
+            "customAccent" => {
+                if value.len() == 7
+                    && value.starts_with('#')
+                    && let Ok(rgb) = u32::from_str_radix(&value[1..], 16)
+                {
+                    let mut prefs = self.preferences.get();
+                    prefs.set_custom_accent(rgb);
+                    prefs.set(Choice::Accent, 5);
+                    self.preferences.set(prefs);
                     self.save_preferences();
                     self.refresh();
                 }
@@ -1388,10 +1579,12 @@ impl Shell {
     }
 
     fn open_ai(self: &Rc<Self>, prompt: &str, selection: &str, attach_tab: bool) {
-        if self.preferences.get().get(Choice::AiEnabled) != 0
-            || !matches!(self.ai.status(), crate::local_ai::Status::Ready(_))
-        {
+        if self.preferences.get().get(Choice::AiEnabled) != 0 {
             return;
+        }
+        if matches!(self.ai.status(), crate::local_ai::Status::Idle) {
+            self.ai.start();
+            self.poll_ai_startup();
         }
         self.dismiss(Pane::Picker);
         if (!prompt.is_empty() || attach_tab) && !self.ai_busy() {
@@ -1450,8 +1643,7 @@ impl Shell {
             if self.preferences.get().get(Choice::AiEnabled) == 0 {
                 self.hide_assistant();
                 self.ai.stop();
-                self.ai.start();
-                self.poll_ai_startup();
+                self.ai.idle();
             }
         }
         for tab in self.tabs.borrow().iter() {
@@ -1463,13 +1655,32 @@ impl Shell {
         let zoom = self.preferences.get().zoom_level();
         for tab in self
             .tabs
-            .borrow()
-            .iter()
+            .borrow_mut()
+            .iter_mut()
             .filter(|tab| tab.url.starts_with("http"))
         {
+            tab.zoom = None;
             if let Some(host) = tab.view.browser().and_then(|browser| browser.host()) {
                 host.set_zoom_level(zoom);
             }
+        }
+    }
+
+    fn change_zoom(&self, direction: i32) {
+        let Some(id) = self.active.get() else { return };
+        let mut tabs = self.tabs.borrow_mut();
+        let Some(tab) = tabs.iter_mut().find(|tab| {
+            tab.id == id && (is_web_address(&tab.url) || tab.url.starts_with("file://"))
+        }) else {
+            return;
+        };
+        let current = tab
+            .zoom
+            .unwrap_or_else(|| self.preferences.get().zoom_level());
+        let level = next_zoom_level(current, direction);
+        tab.zoom = Some(level);
+        if let Some(host) = tab.view.browser().and_then(|browser| browser.host()) {
+            host.set_zoom_level(level);
         }
     }
 
@@ -1483,7 +1694,10 @@ impl Shell {
                 .is_none_or(|root| crate::reset::queue_site_data(root).is_err());
         }
         if selected("history") {
-            if self.history.borrow_mut().clear().is_err() {
+            self.recently_closed.borrow_mut().clear();
+            failed |= crate::recent::RecentlyClosed::clear_file().is_err();
+            let clear_failed = { self.history.borrow_mut().clear().is_err() };
+            if clear_failed {
                 failed = true;
             } else {
                 self.history_dirty.set(false);
@@ -1559,6 +1773,9 @@ impl Shell {
                 .as_deref()
                 .is_none_or(|root| crate::reset::clear_ai_cache(root).is_err());
             failed |= crate::local_ai::clear_downloaded_models().is_err();
+            if self.preferences.get().get(Choice::AiEnabled) == 0 {
+                self.ai.idle();
+            }
         } else if selected("preferences") && self.preferences.get().get(Choice::AiEnabled) != 0 {
             self.hide_assistant();
             self.ai.stop();
@@ -1566,8 +1783,7 @@ impl Shell {
             && self.preferences.get().get(Choice::AiEnabled) == 0
             && matches!(self.ai.status(), crate::local_ai::Status::Disabled(_))
         {
-            self.ai.start();
-            self.poll_ai_startup();
+            self.ai.idle();
         }
         self.save_preferences();
         if self.workspaces.borrow().save().is_err() {
@@ -1597,6 +1813,7 @@ impl Shell {
             let w = workspaces.current_mut();
             w.theme = prefs.get(Choice::Theme);
             w.accent = prefs.get(Choice::Accent);
+            w.custom_accent = prefs.custom_accent();
             w.wallpaper = prefs.get(Choice::Wallpaper);
             if prefs.get(Choice::Welcome) != 0 {
                 let _ = workspaces.save();
@@ -1617,7 +1834,8 @@ impl Shell {
         let Some(frame) = view.browser().and_then(|b| b.main_frame()) else {
             return;
         };
-        if !internal::page(&CefString::from(&frame.url()).to_string()) {
+        let address = CefString::from(&frame.url()).to_string();
+        if !internal::page(&address) {
             return;
         }
         let prefs = self.preferences.get();
@@ -1635,10 +1853,16 @@ impl Shell {
             })
             .collect();
         let ai_status = match self.ai.status() {
+            crate::local_ai::Status::Idle => "Airspace AI starts when you open it.".to_owned(),
             crate::local_ai::Status::Starting(s) | crate::local_ai::Status::Disabled(s) => s,
             crate::local_ai::Status::Ready(_) => "Airspace AI is ready.".to_owned(),
         };
-        let data = json!({"aiFolder":crate::local_ai::ai_folder().to_string_lossy(),"aiStatus":ai_status,"downloadFolder":self.download_folder.borrow().to_string_lossy(),"reduceMotion":prefs.get(Choice::Motion)==1,"hasPhoto":internal::has_photo(),"revision":self.photo_revision.get(),"options":options,"status":self.settings_status.get(),"version":env!("CARGO_PKG_VERSION"),"starterSites":crate::starter_pins::load(),"pendingSiteReset":crate::reset::root().is_some_and(|root|crate::reset::site_data_pending(&root)),"siteResetFailed":crate::reset::root().is_some_and(|root|crate::reset::site_data_failed(&root)),"starterIcons":starter_icons,"accent":format!("#{:06x}",prefs.palette().accent & 0xffffff)});
+        let history_entries = if address == HISTORY {
+            self.history.borrow().all_entries()
+        } else {
+            json!([])
+        };
+        let data = json!({"historyEntries":history_entries,"aiFolder":crate::local_ai::ai_folder().to_string_lossy(),"aiStatus":ai_status,"downloadFolder":self.download_folder.borrow().to_string_lossy(),"reduceMotion":prefs.get(Choice::Motion)==1,"hasPhoto":internal::has_photo(),"revision":self.photo_revision.get(),"options":options,"status":self.settings_status.get(),"version":env!("CARGO_PKG_VERSION"),"starterSites":crate::starter_pins::load(),"pendingSiteReset":crate::reset::root().is_some_and(|root|crate::reset::site_data_pending(&root)),"siteResetFailed":crate::reset::root().is_some_and(|root|crate::reset::site_data_failed(&root)),"starterIcons":starter_icons,"accent":format!("#{:06x}",prefs.palette().accent & 0xffffff),"customAccent":format!("#{:06x}",prefs.custom_accent())});
         run_script(view, &format!("window.preferencesChanged?.({data})"));
     }
 
@@ -2103,6 +2327,9 @@ impl Shell {
         if self.chrome_view(Pane::InspectorControls).is_none() {
             self.add_chrome(Pane::InspectorControls, &self.inspector_controls);
         }
+        if self.chrome_view(Pane::InspectorHeader).is_none() {
+            self.add_chrome(Pane::InspectorHeader, &self.inspector_header);
+        }
         window_create_top_level(Some(&mut InspectorHost::new(
             Rc::downgrade(self),
             tab,
@@ -2266,6 +2493,24 @@ impl Shell {
         }
     }
 
+    fn close_inspector(&self, tab: u32) -> bool {
+        if !self.inspectors.borrow().iter().any(|(id, _)| *id == tab) {
+            return false;
+        }
+        let host = self
+            .tabs
+            .borrow()
+            .iter()
+            .find(|entry| entry.id == tab)
+            .and_then(|entry| entry.view.browser())
+            .and_then(|browser| browser.host());
+        if let Some(host) = host {
+            host.close_dev_tools();
+            return true;
+        }
+        false
+    }
+
     fn view_page_source(self: &Rc<Self>) {
         let Some(frame) = self
             .current()
@@ -2275,7 +2520,7 @@ impl Shell {
             return;
         };
         let target = CefString::from(&frame.url()).to_string();
-        if is_web_address(&target) {
+        if is_web_address(&target) || internal::page(&target) || target.starts_with("file://") {
             frame.source(Some(&mut ViewSource::new(Rc::downgrade(self), target)));
         }
     }
@@ -2385,6 +2630,7 @@ impl Shell {
         let mut prefs = self.preferences.get();
         prefs.set(Choice::Theme, workspace.theme);
         prefs.set(Choice::Accent, workspace.accent);
+        prefs.set_custom_accent(workspace.custom_accent);
         prefs.set(Choice::Wallpaper, workspace.wallpaper);
         self.preferences.set(prefs);
         let _ = prefs.save();
@@ -2450,16 +2696,15 @@ impl Shell {
         if self.workspaces.borrow().items.len() >= 20 || id == 0 {
             return;
         }
-        self.workspaces
-            .borrow_mut()
-            .items
-            .push(crate::workspaces::Workspace::new(
-                id,
-                format!("Workspace {id}"),
-                prefs.get(Choice::Theme),
-                prefs.get(Choice::Accent),
-                prefs.get(Choice::Wallpaper),
-            ));
+        let mut new_space = crate::workspaces::Workspace::new(
+            id,
+            format!("Space {id}"),
+            prefs.get(Choice::Theme),
+            prefs.get(Choice::Accent),
+            prefs.get(Choice::Wallpaper),
+        );
+        new_space.custom_accent = prefs.custom_accent();
+        self.workspaces.borrow_mut().items.push(new_space);
         self.switch_workspace(id);
     }
 
@@ -2498,9 +2743,11 @@ impl Shell {
         self.sync();
     }
 
-    fn delete_workspace(self: &Rc<Self>) {
-        let id = self.workspaces.borrow().active;
+    fn delete_workspace(self: &Rc<Self>, id: u32) {
         if self.workspaces.borrow().items.len() <= 1 {
+            return;
+        }
+        if !self.workspaces.borrow().items.iter().any(|w| w.id == id) {
             return;
         }
         let other = self
@@ -2511,7 +2758,9 @@ impl Shell {
             .find(|w| w.id != id)
             .map(|w| w.id);
         let Some(other) = other else { return };
-        self.switch_workspace(other);
+        if self.workspaces.borrow().active == id {
+            self.switch_workspace(other);
+        }
         let tabs = self
             .tabs
             .borrow()
@@ -2613,6 +2862,9 @@ impl Shell {
             placeholder,
             favicon: None,
             document: 0,
+            zoom: None,
+            last_active: std::time::Instant::now(),
+            last_cleanup: None,
         });
         let foreground = foreground || self.active.get().is_none();
         view.set_visible(i32::from(foreground));
@@ -2626,6 +2878,16 @@ impl Shell {
     }
 
     fn select(&self, id: u32, focus_page: bool) {
+        let previous = self.active.get();
+        let now = std::time::Instant::now();
+        for tab in self
+            .tabs
+            .borrow_mut()
+            .iter_mut()
+            .filter(|tab| Some(tab.id) == previous || tab.id == id)
+        {
+            tab.last_active = now;
+        }
         if let Some(fullscreen_id) = self.fullscreen_tab.get().filter(|old| *old != id) {
             if let Some(tab) = self
                 .tabs
@@ -2698,7 +2960,57 @@ impl Shell {
         }
     }
 
+    fn save_recently_closed(&self) {
+        let prefs = self.preferences.get();
+        if prefs.get(Choice::RecordHistory) == 0 && prefs.get(Choice::ClearHistoryOnExit) == 0 {
+            let _ = self.recently_closed.borrow().save();
+        }
+    }
+
+    fn reopen_closed(self: &Rc<Self>) {
+        let entry = self.recently_closed.borrow_mut().pop();
+        self.save_recently_closed();
+        let Some(tabs) = entry else { return };
+        for tab in tabs {
+            let exists = {
+                self.workspaces
+                    .borrow()
+                    .items
+                    .iter()
+                    .any(|w| w.id == tab.space)
+            };
+            if exists {
+                self.switch_workspace(tab.space);
+            }
+            let pinned = tab
+                .pin
+                .as_ref()
+                .is_some_and(|pin| self.workspaces.borrow().current().pinned.contains(pin));
+            let restored_url = if tab.url.starts_with("file://") {
+                url::Url::parse(&tab.url)
+                    .ok()
+                    .and_then(|u| u.to_file_path().ok())
+                    .and_then(|p| internal::authorize_local_file(&p))
+            } else {
+                Some(tab.url.clone())
+            };
+            if let Some(id) = restored_url.and_then(|url| self.open_tab(Some(&url), true))
+                && pinned
+            {
+                if let Some(restored) = self.tabs.borrow_mut().iter_mut().find(|t| t.id == id) {
+                    restored.pinned = true;
+                    restored.pin_url = tab.pin;
+                }
+                self.sync();
+            }
+        }
+    }
+
     fn finish_tab_close(self: &Rc<Self>, id: u32) {
+        let pending_pdf = { self.pdf_requests.borrow_mut().remove(&id) };
+        if let Some((_, request)) = pending_pdf {
+            request.cancel();
+        }
         if self.fullscreen_tab.get() == Some(id) {
             self.set_page_fullscreen(id, false);
         }
@@ -2715,6 +3027,26 @@ impl Shell {
                 .map(|index| tabs.remove(index))
         };
         if let Some(tab) = removed {
+            let restorable = if is_web_address(&tab.url) || tab.url.starts_with("file://") {
+                Some(tab.url.clone())
+            } else {
+                internal::original_pdf_address(&tab.url)
+            };
+            if !tab.placeholder
+                && let Some(url) = restorable
+            {
+                let closed = crate::recent::ClosedTab {
+                    url,
+                    space: tab.workspace,
+                    pin: tab.pin_url.clone(),
+                };
+                if self.closing.get() {
+                    self.closing_tabs.borrow_mut().push(closed);
+                } else {
+                    self.recently_closed.borrow_mut().push(vec![closed]);
+                    self.save_recently_closed();
+                }
+            }
             self.pages
                 .remove_child_view(Some(&mut View::from(&tab.view)));
         }
@@ -2727,6 +3059,9 @@ impl Shell {
         }
         if self.closing.get() {
             if self.tabs.borrow().is_empty() {
+                let window = std::mem::take(&mut *self.closing_tabs.borrow_mut());
+                self.recently_closed.borrow_mut().push(window);
+                self.save_recently_closed();
                 if let Some(window) = self.root.window() {
                     window.close();
                 }
@@ -2785,6 +3120,38 @@ fn is_web_address(url: &str) -> bool {
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+fn next_zoom_level(current: f64, direction: i32) -> f64 {
+    const STEPS: [f64; 17] = [
+        0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
+    ];
+    let scale = 1.2_f64.powf(current);
+    let next = if direction == 0 {
+        1.0
+    } else if direction > 0 {
+        STEPS
+            .iter()
+            .copied()
+            .find(|step| *step > scale + 0.001)
+            .unwrap_or(5.0)
+    } else {
+        STEPS
+            .iter()
+            .copied()
+            .rev()
+            .find(|step| *step < scale - 0.001)
+            .unwrap_or(0.25)
+    };
+    next.ln() / 1.2_f64.ln()
+}
+
+fn is_remote_pdf(address: &str) -> bool {
+    url::Url::parse(address).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.path().to_ascii_lowercase().ends_with(".pdf")
+            && url.fragment() != Some("airspace-original-pdf")
+    })
+}
+
 fn ai_image_source(url: &str) -> bool {
     is_web_address(url)
         || url.len() as u64 <= crate::local_ai::MAX_IMAGE * 4 / 3 + 64
@@ -2798,7 +3165,7 @@ fn ai_image_source(url: &str) -> bool {
 }
 
 fn web_url(input: &str) -> Option<&str> {
-    if internal::page(input) || internal::has_source(input) {
+    if internal::page(input) || internal::has_source(input) || internal::authorized_local(input) {
         return Some(input);
     }
     ((input.starts_with("https://") || input.starts_with("http://"))
@@ -2867,10 +3234,16 @@ wrap_panel_delegate! {
 wrap_browser_view_delegate! {
     struct ChromeBrowserView { shell: Weak<Shell>, pane: Pane }
     impl ViewDelegate {
+        fn on_focus(&self,_view:Option<&mut View>){
+            if self.pane!=Pane::Context && let Some(shell)=self.shell.upgrade(){
+                let open=shell.context_callback.borrow().is_some();if open{shell.hide_context(None);}
+            }
+        }
         fn on_blur(&self, _view: Option<&mut View>) {
             if self.pane==Pane::Picker && let Some(shell)=self.shell.upgrade() {
                 shell.hide_picker(false);
             }
+            if self.pane==Pane::Context && let Some(shell)=self.shell.upgrade(){shell.hide_context(None);}
         }
     }
     impl BrowserViewDelegate {
@@ -2880,7 +3253,11 @@ wrap_browser_view_delegate! {
 
 wrap_browser_view_delegate! {
     struct AirspaceBrowserView { shell:Weak<Shell>, tab:Option<u32> }
-    impl ViewDelegate {}
+    impl ViewDelegate {
+        fn on_focus(&self,_view:Option<&mut View>){
+            if let Some(shell)=self.shell.upgrade(){let open=shell.context_callback.borrow().is_some();if open{shell.hide_context(None);}}
+        }
+    }
     impl BrowserViewDelegate {
         fn browser_runtime_style(&self) -> RuntimeStyle { RuntimeStyle::ALLOY }
         fn on_popup_browser_view_created(&self, _opener:Option<&mut BrowserView>, popup:Option<&mut BrowserView>, devtools:i32)->i32 {
@@ -2892,7 +3269,7 @@ wrap_browser_view_delegate! {
     }
 }
 
-const SHORTCUTS: [(i32, i32, i32, i32, &str); 15] = [
+const SHORTCUTS: [(i32, i32, i32, i32, &str); 24] = [
     (0x55, 0, 1, 0, "pageSource"),
     (0x7B, 0, 0, 0, "devtools"),
     (0x49, 1, 1, 0, "devtools"),
@@ -2908,6 +3285,15 @@ const SHORTCUTS: [(i32, i32, i32, i32, &str); 15] = [
     (0x09, 0, 1, 0, "next"),
     (0x4A, 1, 1, 0, "ai"),
     (0x1B, 0, 0, 0, "stopAi"),
+    (0xBB, 0, 1, 0, "zoomIn"),
+    (0xBB, 1, 1, 0, "zoomIn"),
+    (0x6B, 0, 1, 0, "zoomIn"),
+    (0xBD, 0, 1, 0, "zoomOut"),
+    (0x6D, 0, 1, 0, "zoomOut"),
+    (0x30, 0, 1, 0, "zoomReset"),
+    (0x60, 0, 1, 0, "zoomReset"),
+    (0x54, 1, 1, 0, "reopenClosed"),
+    (0x48, 0, 1, 0, "history"),
 ];
 
 wrap_window_delegate! {
@@ -2982,7 +3368,8 @@ wrap_window_delegate! {
                 else if let Some(ids)=crate::starter_pins::load() { self.shell.apply_starter_pins(&ids); }
             }
             self.shell.install_picker();
-            if prefs.get(Choice::AiEnabled)==0 {self.shell.ai.start();self.shell.poll_ai_startup();} else {self.shell.ai.stop();}
+            post_delayed_task(ThreadId::UI,Some(&mut BackgroundMemoryCleanup::new(Rc::downgrade(&self.shell))),30000);
+            if prefs.get(Choice::AiEnabled)==0 {self.shell.ai.idle();} else {self.shell.ai.stop();}
             let (action,value)=launch_action(std::env::args_os().skip(1).map(|arg|arg.to_string_lossy().into_owned()));
             if action!="activate" {
                 post_task(ThreadId::UI,Some(&mut RunCommand::new(Rc::downgrade(&self.shell),action.into(),value,Pane::Top)));
@@ -2993,8 +3380,10 @@ wrap_window_delegate! {
 
         fn on_accelerator(&self, _window: Option<&mut Window>, command: i32) -> i32 {
             let Some((_, _, _, _, action)) = SHORTCUTS.get(command as usize) else { return 0 };
+            let context_open=self.shell.context_callback.borrow().is_some();
             match *action {
 
+                "stopAi" if context_open => { self.shell.hide_context(None); }
                 "stopAi" if self.shell.picker_visible.get() => { self.shell.hide_picker(true); }
                 "stopAi" if self.shell.ai_tools.get() && self.shell.ai_visible.get() => {
                     self.shell.ai_tools.set(false);
@@ -3008,18 +3397,24 @@ wrap_window_delegate! {
                     self.shell.ai_status.replace("Browser actions stopped. You are in control.".into());
                     self.shell.sync();
                 }
+                "stopAi" if self.shell.active.get().is_some_and(|tab| self.shell.close_inspector(tab)) => {},
                 "stopAi" => return 0,
                 "next" => self.shell.next_tab(),
+                "reopenClosed" => self.shell.reopen_closed(),
+                "zoomIn" => self.shell.change_zoom(1),
+                "zoomOut" => self.shell.change_zoom(-1),
+                "zoomReset" => self.shell.change_zoom(0),
                 "close" => {
                     if let Some(id) = self.shell.active.get() { self.shell.request_tab_close(id); }
                 }
-                "ai" => { if self.shell.preferences.get().get(Choice::AiEnabled)==0 && matches!(self.shell.ai.status(),crate::local_ai::Status::Ready(_)) { self.shell.command("toggleAi", ""); } },
+                "ai" => { if self.shell.preferences.get().get(Choice::AiEnabled)==0 { self.shell.command("toggleAi", ""); } },
                 action => self.shell.command(action, ""),
             }
             1
         }
 
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
+            self.shell.hide_context(None);
             self.shell.closing.set(true);
             let tabs = self.shell.tabs.borrow().clone();
             for tab in &tabs {
@@ -3036,6 +3431,7 @@ wrap_window_delegate! {
         fn on_window_destroyed(&self, _window: Option<&mut Window>) {
             if self.shell.preferences.get().get(Choice::ClearHistoryOnExit)==1 {
                 if self.shell.history.borrow_mut().clear().is_ok(){self.shell.history_dirty.set(false);}
+                let _=crate::recent::RecentlyClosed::clear_file();
             } else {self.shell.flush_history();}
             if self.shell.preferences.get().get(Choice::ClearSiteDataOnExit)==1 {
                 if let Some(root)=crate::reset::root(){let _=crate::reset::queue_site_data(&root);}
@@ -3092,6 +3488,9 @@ wrap_display_handler! {
             let (Some(shell),Some(host),Some(urls))=(self.shell.upgrade(),browser.and_then(|b|b.host()),urls) else{return};
             let Some(url)=std::mem::take(urls).into_iter().find(|u|u.starts_with("https://")||u.starts_with("http://")||u.starts_with("data:image/")) else{return};
             let Some(page)=shell.tabs.borrow().iter().find(|t|t.id==self.id).map(|t|t.url.clone()) else{return};
+            // Image documents can advertise the image itself as their icon. Avoid
+            // decoding the full image a second time just to obtain a favicon.
+            if url==page || url.len()>131072 {return;}
             let mut callback=Favicon::new(self.shell.clone(),self.id,page);
             host.download_image(Some(&CefString::from(url.as_str())),1,32,0,Some(&mut callback));
         }
@@ -3124,6 +3523,9 @@ wrap_drag_handler! {
 wrap_client! {
     struct ChromeClient { shell: Weak<Shell>, browser_count: Rc<Cell<usize>>, document: Rc<String>, pane: Pane }
     impl Client {
+        fn context_menu_handler(&self)->Option<ContextMenuHandler>{
+            if self.pane==Pane::Context {Some(SuppressContextMenu::new())} else {Some(PageContextMenu::new(self.shell.clone(),0))}
+        }
         fn drag_handler(&self) -> Option<DragHandler> {
             (self.pane == Pane::Top).then(|| TitleDrag::new(self.shell.clone()))
         }
@@ -3203,7 +3605,8 @@ fn decode_command(token: &str, pane: Pane) -> Option<(String, String)> {
             "openPinned",
             "unpinPinned",
         ],
-        Pane::InspectorControls => &["inspectorWidth", "inspectorClose"],
+        Pane::InspectorControls => &["inspectorWidth", "inspectorWidthSave"],
+        Pane::InspectorHeader => &["inspectorClose"],
         Pane::Picker => &[
             "protocol",
             "navigate",
@@ -3241,9 +3644,11 @@ fn decode_command(token: &str, pane: Pane) -> Option<(String, String)> {
             "ai",
             "downloadFolder",
             "aiFolder",
+            "defaultBrowser",
             "resetDownloadFolder",
             "finish",
             "preference",
+            "customAccent",
             "reset",
         ],
         Pane::Menu => &[
@@ -3258,6 +3663,7 @@ fn decode_command(token: &str, pane: Pane) -> Option<(String, String)> {
             "about",
             "reload",
         ],
+        Pane::Context => &["contextChoose", "contextDismiss"],
     };
     (allowed.contains(&action.as_str()) && value.len() <= 16_384).then_some((action, value))
 }
@@ -3301,12 +3707,20 @@ wrap_load_handler! {
         }
 
         fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _status: i32) {
+            if let (Some(shell),Some(frame))=(self.shell.upgrade(),frame.as_deref()) {
+                let address=CefString::from(&frame.url()).to_string();
+                if self.pane.is_some()||is_web_address(&address)||address.starts_with("file://")||internal::page(&address) {
+                    let color=format!("#{:06x}",shell.preferences.get().palette().accent & 0xffffff);
+                    let script=include_str!("controls.js").replace("__ACCENT__",&color);
+                    frame.execute_java_script(Some(&CefString::from(script.as_str())),None,0);
+                }
+            }
             if frame.is_none_or(|frame| frame.is_main() == 0) { return; }
             if self.pane.is_none() && let (Some(shell),Some(browser))=(self.shell.upgrade(),browser.as_deref()) {
                 if let Some(tab)=shell.tabs.borrow().iter().find(|t|t.view.browser().is_some_and(|b|b.identifier()==browser.identifier())){
                     shell.update_internal(&tab.view);
                     if tab.url.starts_with("http") && let Some(host)=browser.host() {
-                        let zoom = shell.preferences.get().zoom_level();
+                        let zoom = tab.zoom.unwrap_or_else(||shell.preferences.get().zoom_level());
                         if (host.zoom_level()-zoom).abs()>0.001 { host.set_zoom_level(zoom); }
                     }
                     if (200..400).contains(&_status) && !shell.closing.get() && shell.preferences.get().get(Choice::RecordHistory)==0 {
@@ -3322,15 +3736,18 @@ wrap_load_handler! {
                 shell.schedule_sync();
             }
             if let (Some(pane), Some(shell)) = (self.pane, self.shell.upgrade()) {
-                if matches!(pane, Pane::Assistant | Pane::AssistantReply | Pane::Picker)
+                if matches!(pane, Pane::Assistant | Pane::AssistantReply | Pane::Picker | Pane::Context)
                     && let Some(host) = browser.and_then(|b| b.host())
                 {
                     transparent_assistant_background(&host);
                 }
                 if let Some(view) = shell.chrome_view(pane) { shell.publish_history(pane, &view); }
                 shell.sync();
+                let context_open=pane==Pane::Context && shell.context_callback.borrow().is_some();
                 if pane == Pane::Picker && shell.picker_visible.get() {
                     shell.focus_chrome(pane, "address");
+                } else if context_open {
+                    if let Some(view)=shell.chrome_view(pane){view.request_focus();}
                 } else if pane == Pane::Assistant {
                     shell.focus_chrome(pane, "prompt");
                 }
@@ -3411,6 +3828,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zoom_shortcuts_step_and_reset_to_native_scale() {
+        assert!((1.2_f64.powf(next_zoom_level(0.0, 1)) - 1.1).abs() < 0.001);
+        assert!((1.2_f64.powf(next_zoom_level(0.0, -1)) - 0.9).abs() < 0.001);
+        assert_eq!(next_zoom_level(2.0, 0), 0.0);
+        assert!(SHORTCUTS.iter().any(|key| key.4 == "zoomReset"));
+        assert!(SHORTCUTS.iter().any(|key| key.4 == "reopenClosed"));
+        assert!(SHORTCUTS.iter().any(|key| key.4 == "history"));
+    }
+
+    #[test]
     fn external_launch_accepts_web_links_and_known_commands() {
         assert_eq!(
             launch_action(["https://example.org/a?b=1".into()]),
@@ -3422,6 +3849,11 @@ mod tests {
             launch_action(["file:///C:/secret".into(), "https://two words".into()]).0,
             "activate"
         );
+        assert!(is_remote_pdf("https://example.com/FILE.PDF?download=1"));
+        assert!(!is_remote_pdf(
+            "https://example.com/file.pdf#airspace-original-pdf"
+        ));
+        assert!(!is_remote_pdf("https://example.com/pdf.html"));
     }
 
     #[test]
@@ -3677,6 +4109,10 @@ wrap_request_handler! {
         fn on_before_browse(&self,_browser:Option<&mut Browser>,frame:Option<&mut Frame>,request:Option<&mut Request>,_gesture:i32,redirect:i32)->i32{
             let (Some(frame),Some(request))=(frame,request) else{return 0};
             let url=CefString::from(&request.url()).to_string();
+            if frame.is_main()!=0 && CefString::from(&request.method()).to_string().eq_ignore_ascii_case("GET") && is_remote_pdf(&url) {
+                post_task(ThreadId::UI,Some(&mut OpenRemotePdf::new(self.shell.clone(),self.id,url)));
+                return 1;
+            }
             if !url.starts_with(COMMAND) {
                 if _gesture!=0 && redirect==0 && frame.is_main()!=0
                     && let Some(shell)=self.shell.upgrade() {
@@ -3692,12 +4128,63 @@ wrap_request_handler! {
                 && self.shell.upgrade().is_some_and(|s|s.active.get()==Some(self.id))
                 && let Some((action,value))=decode_command(token,Pane::Settings){
                 if action=="homeSearch" && source!=HOME {return 1;}
+                if action=="clearHistory" && source==HISTORY {post_task(ThreadId::UI,Some(&mut RunCommand::new(self.shell.clone(),action,value,Pane::Settings)));return 1;}
                 if action=="aiFolder" && source!=WELCOME && !internal::settings_page(&source) {return 1;}
+                if action=="defaultBrowser" && source!=WELCOME && !internal::settings_page(&source) {return 1;}
                 if !matches!(action.as_str(), "clearHistory" | "clearAiChat" | "resetData" | "manageWorkspaces" | "downloadFolder" | "resetDownloadFolder" | "ai") || internal::settings_page(&source) {
                     post_task(ThreadId::UI,Some(&mut RunCommand::new(self.shell.clone(),action,value,Pane::Settings)));
                 }
             }
             1
+        }
+    }
+}
+
+wrap_task! {
+    struct OpenRemotePdf {shell:Weak<Shell>,tab:u32,url:String}
+    impl Task {
+        fn execute(&self) {
+            let Some(shell)=self.shell.upgrade() else{return};
+            let Some(tab)=shell.tabs.borrow().iter().find(|t|t.id==self.tab).cloned() else{return};
+            let Some(frame)=tab.view.browser().and_then(|b|b.main_frame()) else{return};
+            let Some(mut request)=request_create() else{return};
+            request.set_url(Some(&CefString::from(self.url.as_str())));
+            request.set_method(Some(&CefString::from("GET")));
+            request.set_flags(1<<3);
+            request.set_first_party_for_cookies(Some(&CefString::from(self.url.as_str())));
+            let sequence=shell.pdf_sequence.get().wrapping_add(1);shell.pdf_sequence.set(sequence);
+            let old=shell.pdf_requests.borrow_mut().remove(&self.tab);
+            if let Some((_,old))=old {old.cancel();}
+            let mut client=RemotePdf::new(self.shell.clone(),self.tab,tab.document,sequence,self.url.clone(),Rc::new(RefCell::new(Vec::new())));
+            if let Some(request)=frame.create_urlrequest(Some(&mut request),Some(&mut client)) {
+                shell.pdf_requests.borrow_mut().insert(self.tab,(sequence,request));
+            }
+        }
+    }
+}
+
+wrap_urlrequest_client! {
+    struct RemotePdf { shell:Weak<Shell>,tab:u32,document:u64,sequence:u64,url:String,data:Rc<RefCell<Vec<u8>>> }
+    impl UrlrequestClient {
+        fn on_download_data(&self,request:Option<&mut Urlrequest>,data:*const u8,data_length:usize) {
+            if data.is_null(){return;}
+            let too_large=self.data.borrow().len().saturating_add(data_length)>256*1024*1024;
+            if too_large {if let Some(request)=request{request.cancel();}return;}
+            let bytes=unsafe{std::slice::from_raw_parts(data,data_length)};
+            self.data.borrow_mut().extend_from_slice(bytes);
+        }
+        fn on_request_complete(&self,request:Option<&mut Urlrequest>) {
+            let Some(shell)=self.shell.upgrade() else{return};
+            let ours=shell.pdf_requests.borrow().get(&self.tab).is_some_and(|(sequence,_)|*sequence==self.sequence);
+            if !ours{return;}
+            shell.pdf_requests.borrow_mut().remove(&self.tab);
+            let tab=shell.tabs.borrow().iter().find(|t|t.id==self.tab && t.document==self.document).cloned();
+            let Some(tab)=tab else{return};
+            let Some(frame)=tab.view.browser().and_then(|b|b.main_frame()) else{return};
+            let ok=request.is_some_and(|r|r.request_status()==UrlrequestStatus::SUCCESS && r.response().is_some_and(|response|(200..300).contains(&response.status())));
+            let pdf=ok.then(||internal::authorize_pdf_bytes(std::mem::take(&mut *self.data.borrow_mut()),&self.url)).flatten();
+            if let Some(pdf)=pdf { frame.load_url(Some(&CefString::from(pdf.as_str()))); }
+            else if let Ok(mut original)=url::Url::parse(&self.url) {original.set_fragment(Some("airspace-original-pdf"));frame.load_url(Some(&CefString::from(original.as_str())));}
         }
     }
 }
@@ -3712,14 +4199,11 @@ wrap_download_image_callback! {
             if png.size()>65536{return;}
             let mut data=vec![0;png.size()];
             if png.data(Some(&mut data),0)!=data.len(){return;}
-            if let Some(tab)=shell.tabs.borrow_mut().iter_mut().find(|t|t.id==self.id && t.url==self.page){
-                let icon = format!("data:image/png;base64,{}", STANDARD.encode(data));
-                let mut history = shell.history.borrow_mut();
-                if history.remember_favicon(&tab.url, &icon) {
-                    shell.schedule_history_save();
-                }
-                tab.favicon = Some(icon);
-            }
+            let icon = format!("data:image/png;base64,{}", STANDARD.encode(data));
+            let updated=if let Ok(mut tabs)=shell.tabs.try_borrow_mut(){
+                if let Some(tab)=tabs.iter_mut().find(|t|t.id==self.id && t.url==self.page){tab.favicon=Some(icon.clone());true}else{false}
+            }else{false};
+            if updated && shell.history.borrow_mut().remember_favicon(&self.page,&icon){shell.schedule_history_save();}
             shell.schedule_sync();
         }
     }
@@ -3773,20 +4257,97 @@ const AI_TAKEAWAYS: i32 = 26510;
 const AI_IMAGE: i32 = 26511;
 const AI_IMAGE_LOADING: &str = "Preparing the selected image…";
 
+fn collect_context_items(
+    model: &MenuModel,
+    depth: usize,
+    items: &mut Vec<serde_json::Value>,
+    commands: &mut std::collections::HashSet<i32>,
+    parent_enabled: bool,
+) {
+    if depth > 8 || items.len() >= 500 {
+        return;
+    }
+    for index in 0..model.count() {
+        if items.len() >= 500 {
+            break;
+        }
+        if model.is_visible_at(index) == 0 {
+            continue;
+        }
+        let kind = model.type_at(index);
+        if kind == MenuItemType::SEPARATOR {
+            items.push(json!({"separator":true}));
+            continue;
+        }
+        let label = CefString::from(&model.label_at(index))
+            .to_string()
+            .replace('&', "");
+        let id = model.command_id_at(index);
+        let enabled = parent_enabled && model.is_enabled_at(index) != 0;
+        if kind == MenuItemType::SUBMENU {
+            items.push(json!({"label":label,"heading":true,"depth":depth}));
+            if let Some(sub) = model.sub_menu_at(index) {
+                collect_context_items(&sub, depth + 1, items, commands, enabled);
+            }
+        } else {
+            if enabled {
+                commands.insert(id);
+            }
+            let (mut key, mut shift, mut ctrl, mut alt) = (0, 0, 0, 0);
+            let mut shortcut = String::new();
+            if model.accelerator_at(
+                index,
+                Some(&mut key),
+                Some(&mut shift),
+                Some(&mut ctrl),
+                Some(&mut alt),
+            ) != 0
+            {
+                if ctrl != 0 {
+                    shortcut.push_str("Ctrl+");
+                }
+                if alt != 0 {
+                    shortcut.push_str("Alt+");
+                }
+                if shift != 0 {
+                    shortcut.push_str("Shift+");
+                }
+                if (0x30..=0x5a).contains(&key) {
+                    shortcut.push(char::from_u32(key as u32).unwrap_or('?'));
+                } else if (0x70..=0x7b).contains(&key) {
+                    shortcut.push_str(&format!("F{}", key - 0x6f));
+                } else {
+                    shortcut.clear();
+                }
+            }
+            items.push(json!({"label":label,"id":id,"enabled":enabled,"checked":model.is_checked_at(index)!=0,"depth":depth,"shortcut":shortcut}));
+        }
+    }
+}
+
 wrap_context_menu_handler! {
     struct PageContextMenu { shell: Weak<Shell>, tab: u32 }
     impl ContextMenuHandler {
+        fn run_context_menu(&self,browser:Option<&mut Browser>,_frame:Option<&mut Frame>,params:Option<&mut ContextMenuParams>,model:Option<&mut MenuModel>,callback:Option<&mut RunContextMenuCallback>)->i32 {
+            let (Some(shell),Some(params),Some(model),Some(callback))=(self.shell.upgrade(),params,model,callback) else{return 0};
+            let (Some(window),Some(view))=(shell.root.window(),browser_view_get_for_browser(browser)) else{return 0};
+            if view.window().is_none_or(|owner|owner.window_handle().0!=window.window_handle().0){return 0;}
+            let client=window.client_area_bounds_in_screen();let origin=view.bounds_in_screen();
+            let mut items=Vec::new();let mut commands=std::collections::HashSet::new();collect_context_items(model,0,&mut items,&mut commands,true);
+            if items.is_empty(){return 0;}
+            i32::from(shell.show_context(Point{x:origin.x-client.x+params.xcoord(),y:origin.y-client.y+params.ycoord()},items,commands,callback.clone()))
+        }
         fn on_before_context_menu(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>,
             params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
             let (Some(params), Some(model)) = (params, model) else { return };
             let url = CefString::from(&params.page_url()).to_string();
             let page = is_web_address(&url);
+            let inspectable=page || internal::page(&url) || url.starts_with("file://");
             let editable = params.is_editable()!=0;
             let link = CefString::from(&params.link_url()).to_string();
             let image_source = CefString::from(&params.source_url()).to_string();
             let image = params.media_type()==ContextMenuMediaType::IMAGE && is_web_address(&image_source);
             let ai_image = params.media_type()==ContextMenuMediaType::IMAGE && ai_image_source(&image_source);
-            model.remove(MenuId::VIEW_SOURCE.get_raw());
             if is_web_address(&link) {
                 model.insert_item_at(0,OPEN_LINK,Some(&CefString::from("Open link in new tab")));
                 model.insert_item_at(1,SWITCH_TO_LINK,Some(&CefString::from("Open link and switch to tab")));
@@ -3816,12 +4377,16 @@ wrap_context_menu_handler! {
                         model.add_item(AI_TRANSLATE, Some(&CefString::from("Translate selection with Airspace AI")));
                     }
                 }
-                if link.is_empty() && !image {
+                if link.is_empty() && !image && model.index_of(MenuId::VIEW_SOURCE.get_raw())<0 {
                     model.add_item(MenuId::VIEW_SOURCE.get_raw(),Some(&CefString::from("View page source")));
                     model.set_accelerator(MenuId::VIEW_SOURCE.get_raw(),0x55,0,1,0);
                 }
             }
-            if page {
+            if inspectable && !page && !editable && link.is_empty() && !image && model.index_of(MenuId::VIEW_SOURCE.get_raw())<0 {
+                model.add_item(MenuId::VIEW_SOURCE.get_raw(),Some(&CefString::from("View page source")));
+                model.set_accelerator(MenuId::VIEW_SOURCE.get_raw(),0x55,0,1,0);
+            }
+            if inspectable {
                 if editable && model.count()>0 { model.add_separator(); }
                 model.add_item(INSPECT_ELEMENT,Some(&CefString::from("Inspect")));
             }
@@ -3878,6 +4443,15 @@ wrap_context_menu_handler! {
                 _ => return 0,
             }
             1
+        }
+    }
+}
+
+wrap_context_menu_handler! {
+    struct SuppressContextMenu {}
+    impl ContextMenuHandler {
+        fn on_before_context_menu(&self,_browser:Option<&mut Browser>,_frame:Option<&mut Frame>,_params:Option<&mut ContextMenuParams>,model:Option<&mut MenuModel>){
+            if let Some(model)=model{model.clear();}
         }
     }
 }
@@ -4020,6 +4594,37 @@ wrap_task! {
 }
 
 wrap_task! {
+    struct BackgroundMemoryCleanup {shell:Weak<Shell>}
+    impl Task {
+        fn execute(&self){
+            let Some(shell)=self.shell.upgrade() else{return};
+            if shell.closing.get(){return;}
+            if shell.preferences.get().get(Choice::MemoryControl)==0 {
+                let now=std::time::Instant::now();let active=shell.active.get();
+                let inspected=shell.inspectors.borrow().iter().map(|(id,_)|*id).collect::<std::collections::HashSet<_>>();
+                let mut cleaned=0;
+                for tab in shell.tabs.borrow_mut().iter_mut(){
+                    if cleaned>=2 {break;}
+                    if Some(tab.id)==active || tab.placeholder || inspected.contains(&tab.id) || now.duration_since(tab.last_active)<std::time::Duration::from_secs(120) || tab.last_cleanup.is_some_and(|last|now.duration_since(last)<std::time::Duration::from_secs(300)){continue;}
+                    let Some(browser)=tab.view.browser() else{continue};
+                    if browser.is_loading()!=0 {continue;}
+                    if let Some(host)=browser.host() && host.execute_dev_tools_method(0,Some(&CefString::from("HeapProfiler.collectGarbage")),None)>0 {tab.last_cleanup=Some(now);cleaned+=1;}
+                }
+                drop(inspected);
+                if now.duration_since(shell.last_ui_cleanup.get())>=std::time::Duration::from_secs(300){
+                    for (pane,view) in shell.chrome.borrow().iter(){
+                        let hidden=match pane {Pane::Picker=>!shell.picker_visible.get(),Pane::Assistant|Pane::AssistantReply=>!shell.ai_visible.get(),Pane::Context=>shell.context_callback.borrow().is_none(),_=>false};
+                        if hidden && let Some(host)=view.browser().and_then(|browser|browser.host()){host.execute_dev_tools_method(0,Some(&CefString::from("HeapProfiler.collectGarbage")),None);}
+                    }
+                    shell.last_ui_cleanup.set(now);
+                }
+            }
+            post_delayed_task(ThreadId::UI,Some(&mut BackgroundMemoryCleanup::new(self.shell.clone())),30000);
+        }
+    }
+}
+
+wrap_task! {
     struct PollChat { shell: Weak<Shell>, revision: u32 }
     impl Task {
         fn execute(&self) {
@@ -4155,14 +4760,22 @@ fn load_inspector_width() -> i32 {
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|value| value.trim().parse::<i32>().ok())
         .unwrap_or(460)
-        .clamp(300, 720)
+        .clamp(300, 10000)
+}
+
+wrap_panel_delegate! {
+    struct InspectorHeaderSize {}
+    impl ViewDelegate {
+        fn preferred_size(&self,_view:Option<&mut View>)->Size { Size{width:1,height:32} }
+    }
+    impl PanelDelegate {}
 }
 
 wrap_panel_delegate! {
     struct InspectorSize {width:Rc<Cell<i32>>, header:bool}
     impl ViewDelegate {
         fn preferred_size(&self,_view:Option<&mut View>)->Size {
-            if self.header { Size{width:1,height:43} }
+            if self.header { Size{width:6,height:1} }
             else { Size{width:self.width.get(),height:1} }
         }
     }
@@ -4183,6 +4796,7 @@ wrap_window_delegate! {
             let (Some(window),Some(shell))=(window,self.shell.upgrade()) else{return;};
             let Some(parent)=shell.root.window() else{window.close();return;};
             window.set_to_fill_layout();
+            window.set_accelerator(1, 0x1B, 0, 0, 0, 1);
             add(window, View::from(&self.view));
             if !crate::windows::embed_inspector(window,&parent) {
                 window.close();
@@ -4194,6 +4808,10 @@ wrap_window_delegate! {
             shell.position_inspectors();
             self.view.request_focus();
             shell.schedule_sync();
+        }
+        fn on_accelerator(&self,_window:Option<&mut Window>,command:i32)->i32 {
+            if command==1 && let Some(shell)=self.shell.upgrade() && shell.close_inspector(self.tab) { return 1; }
+            0
         }
         fn on_window_destroyed(&self,_window:Option<&mut Window>) {
             if let Some(shell)=self.shell.upgrade() {

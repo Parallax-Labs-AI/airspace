@@ -2,7 +2,8 @@ use std::{fs, io, path::PathBuf};
 
 use serde_json::{Value, json};
 
-const MAX_ENTRIES: usize = 500;
+const MAX_ENTRIES: usize = 50_000;
+const MAX_SUGGESTIONS: usize = 500;
 const MAX_URL_BYTES: usize = 4096;
 const MAX_ICON_BYTES: usize = 16 * 1024;
 
@@ -109,9 +110,16 @@ impl History {
     }
 
     pub(super) fn suggestions(&self) -> Value {
+        self.entries_json(MAX_SUGGESTIONS)
+    }
+    pub(super) fn all_entries(&self) -> Value {
+        self.entries_json(MAX_ENTRIES)
+    }
+    fn entries_json(&self, limit: usize) -> Value {
         json!(
             self.entries
                 .iter()
+                .take(limit)
                 .map(|visit| json!({
                     "url": visit.url, "title": visit.title, "count": visit.count,
                 }))

@@ -12,11 +12,12 @@ using System.Text;
 [assembly: AssemblyTitle("Airspace Setup")]
 [assembly: AssemblyProduct("Airspace")]
 [assembly: AssemblyCompany("Parallax Labs")]
-[assembly: AssemblyVersion("0.158.1.0")]
-[assembly: AssemblyFileVersion("0.158.1.0")]
+[assembly: AssemblyVersion("0.158.2.0")]
+[assembly: AssemblyFileVersion("0.158.2.0")]
 
 static class Setup {
-    static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Airspace");
+    static readonly string DefaultRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Airspace");
+    static string Root = DefaultRoot;
     static readonly string StartMenu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Airspace");
     static readonly string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Airspace";
     const string Marker = "AIRSPACEZIP01";
@@ -25,8 +26,12 @@ static class Setup {
         Application.EnableVisualStyles();
         try {
             if (args.Contains("--verify")) { using (var archive = OpenPayload()) { return archive.Entries.Any(e => e.FullName == "airspace.exe") && archive.Entries.Any(e => e.FullName == "libcef.dll") && !archive.Entries.Any(e => e.FullName.StartsWith("llama/") || e.FullName.StartsWith("models/")) ? 0 : 1; } }
-            if (args.Contains("--uninstall")) return Uninstall();
-            if (MessageBox.Show("Install Airspace 0.158.1 for this Windows account?\n\nLocation: " + Root + "\n\nAirspace AI is optional and can be downloaded separately during browser setup. Existing browsing data will be kept.", "Airspace Setup", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return 0;
+            if (args.Contains("--uninstall")) { Root = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location); return Uninstall(); }
+            string existingVersion;
+            Root = FindInstallLocation(out existingVersion);
+            bool upgrading = File.Exists(Path.Combine(Root,"airspace.exe"));
+            string action = upgrading ? "Upgrade the existing Airspace installation" + (String.IsNullOrWhiteSpace(existingVersion) ? "" : " (" + existingVersion + ")") + " to 0.158.2?" : "Install Airspace 0.158.2 for this Windows account?";
+            if (MessageBox.Show(action + "\n\nLocation: " + Root + "\n\nAirspace AI is optional and can be downloaded separately during browser setup. Existing browsing data and AI files will be kept.", "Airspace Setup", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return 0;
             EnsureClosed();
             using (var progress = new Form { Text="Installing Airspace", Width=460, Height=115, StartPosition=FormStartPosition.CenterScreen, FormBorderStyle=FormBorderStyle.FixedDialog, MaximizeBox=false, MinimizeBox=false, ControlBox=false }) {
                 var label = new Label { Text="Installing Airspace. This may take a few minutes…", Left=20, Top=15, Width=400 };
@@ -44,6 +49,21 @@ static class Setup {
                 Process.Start(Path.Combine(Root,"airspace.exe"));
             return 0;
         } catch (Exception ex) { MessageBox.Show(ex.Message, "Airspace Setup", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
+    }
+    static string FindInstallLocation(out string version) {
+        version = null;
+        using (var key = Registry.CurrentUser.OpenSubKey(UninstallKey)) {
+            if (key != null) {
+                version = key.GetValue("DisplayVersion") as string;
+                string location = key.GetValue("InstallLocation") as string;
+                if (!String.IsNullOrWhiteSpace(location) && Path.IsPathRooted(location)) {
+                    string full = Path.GetFullPath(location);
+                    if (File.Exists(Path.Combine(full, "airspace.exe"))) return full;
+                }
+            }
+        }
+        version = null;
+        return DefaultRoot;
     }
     static ZipArchive OpenPayload() {
         var file = File.OpenRead(Assembly.GetExecutingAssembly().Location);
@@ -93,7 +113,7 @@ static class Setup {
         Directory.CreateDirectory(StartMenu);
         Shortcut(Path.Combine(StartMenu,"Airspace.lnk"), Path.Combine(Root,"airspace.exe"));
         using(var key=Registry.CurrentUser.CreateSubKey(UninstallKey)) {
-            key.SetValue("DisplayName","Airspace"); key.SetValue("DisplayVersion","0.158.1"); key.SetValue("Publisher","Parallax Labs");
+            key.SetValue("DisplayName","Airspace"); key.SetValue("DisplayVersion","0.158.2"); key.SetValue("Publisher","Parallax Labs");
             key.SetValue("InstallLocation",Root); key.SetValue("DisplayIcon",Path.Combine(Root,"airspace.exe"));
             key.SetValue("UninstallString","\""+Path.Combine(Root,"uninstall.exe")+"\" --uninstall"); key.SetValue("NoModify",1,RegistryValueKind.DWord); key.SetValue("NoRepair",1,RegistryValueKind.DWord);
         }
@@ -120,6 +140,7 @@ static class Setup {
             string command=key==null?"":key.GetValue("") as string;
             if(command!=null && command.StartsWith("\""+Path.Combine(Root,"airspace.exe")+"\"",StringComparison.OrdinalIgnoreCase)) {
                 Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\AirspaceHTML",false);
+                Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\AirspacePDF",false);
                 Registry.CurrentUser.DeleteSubKeyTree(@"Software\Airspace\Capabilities",false);
                 using(var registered=Registry.CurrentUser.OpenSubKey(@"Software\RegisteredApplications",true)) if(registered!=null) registered.DeleteValue("Airspace",false);
             }

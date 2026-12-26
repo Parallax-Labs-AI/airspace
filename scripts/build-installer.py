@@ -1,9 +1,9 @@
 from pathlib import Path
-import shutil, struct, subprocess, zipfile
+import shutil, struct, subprocess, zipfile, sys
 
 root = Path(__file__).resolve().parent.parent
-bundle = root / 'target' / 'airspace'
-out = root / 'target' / 'Airspace-0.158.1-Setup.exe'
+bundle = Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root / 'target' / 'airspace'
+out = root / 'target' / 'Airspace-0.158.2-Setup.exe'
 stub = root / 'target' / 'airspace-installer-stub.exe'
 archive = root / 'target' / 'airspace-installer-payload.zip'
 csc = Path(r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe')

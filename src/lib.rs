@@ -35,3 +35,6 @@ mod workspaces;
 
 #[cfg(target_os = "windows")]
 mod reset;
+
+#[cfg(target_os = "windows")]
+mod recent;

@@ -8,6 +8,13 @@ type Photo = (&'static str, Arc<[u8]>);
 type SourcePages = std::collections::VecDeque<(String, Arc<[u8]>)>;
 static SOURCES: OnceLock<RwLock<SourcePages>> = OnceLock::new();
 static PHOTO: OnceLock<RwLock<Option<Photo>>> = OnceLock::new();
+#[derive(Clone)]
+enum PdfSource {
+    File(PathBuf),
+    Bytes(Arc<[u8]>, String),
+}
+static PDFS: OnceLock<RwLock<std::collections::HashMap<String, PdfSource>>> = OnceLock::new();
+static LOCAL_FILES: OnceLock<RwLock<std::collections::HashSet<String>>> = OnceLock::new();
 const LIMIT: u64 = 20 * 1024 * 1024;
 
 fn photo_path() -> Option<PathBuf> {
@@ -98,9 +105,95 @@ pub const SETTINGS: &str = "airspace://settings/";
 pub const DOWNLOAD_SETTINGS: &str = "airspace://settings/downloads";
 pub const ABOUT: &str = "airspace://settings/about";
 pub const WELCOME: &str = "airspace://welcome/";
+pub const HISTORY: &str = "airspace://history/";
+
+pub fn authorize_local_file(path: &Path) -> Option<String> {
+    if !path.is_absolute() || !path.is_file() {
+        return None;
+    }
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if extension == "pdf" {
+        use std::io::Read;
+        let mut file = fs::File::open(&path).ok()?;
+        if file.metadata().ok()?.len() > 256 * 1024 * 1024 {
+            return None;
+        }
+        let mut magic = [0u8; 5];
+        file.read_exact(&mut magic).ok()?;
+        if &magic != b"%PDF-" {
+            return None;
+        }
+        let mut token = [0u8; 16];
+        getrandom::fill(&mut token).ok()?;
+        let token = token.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        PDFS.get_or_init(Default::default)
+            .write()
+            .ok()?
+            .insert(token.clone(), PdfSource::File(path.to_path_buf()));
+        return Some(format!("airspace://pdf/{token}/"));
+    }
+    if !matches!(extension.as_str(), "htm" | "html" | "xhtml" | "xht") {
+        return None;
+    }
+    let url = url::Url::from_file_path(path).ok()?.to_string();
+    LOCAL_FILES
+        .get_or_init(Default::default)
+        .write()
+        .ok()?
+        .insert(url.clone());
+    Some(url)
+}
+
+pub fn authorize_pdf_bytes(bytes: Vec<u8>, origin: &str) -> Option<String> {
+    if bytes.len() > 256 * 1024 * 1024 || !bytes.starts_with(b"%PDF-") {
+        return None;
+    }
+    let mut token = [0u8; 16];
+    getrandom::fill(&mut token).ok()?;
+    let token = token.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let mut pdfs = PDFS.get_or_init(Default::default).write().ok()?;
+    let retained: usize = pdfs
+        .values()
+        .map(|pdf| match pdf {
+            PdfSource::Bytes(data, _) => data.len(),
+            PdfSource::File(_) => 0,
+        })
+        .sum();
+    if retained.saturating_add(bytes.len()) > 512 * 1024 * 1024 {
+        return None;
+    }
+    pdfs.insert(
+        token.clone(),
+        PdfSource::Bytes(bytes.into(), origin.to_owned()),
+    );
+    Some(format!("airspace://pdf/{token}/"))
+}
+
+pub fn original_pdf_address(url: &str) -> Option<String> {
+    let token = pdf_token(url)?;
+    let pdfs = PDFS.get()?.read().ok()?;
+    match pdfs.get(token)? {
+        PdfSource::File(path) => url::Url::from_file_path(path).ok().map(|u| u.to_string()),
+        PdfSource::Bytes(_, origin) => Some(origin.clone()),
+    }
+}
+
+pub fn authorized_local(url: &str) -> bool {
+    LOCAL_FILES
+        .get()
+        .is_some_and(|files| files.read().is_ok_and(|files| files.contains(url)))
+        || pdf_token(url).is_some_and(|token| {
+            PDFS.get()
+                .is_some_and(|pdfs| pdfs.read().is_ok_and(|pdfs| pdfs.contains_key(token)))
+        })
+}
+fn pdf_token(url: &str) -> Option<&str> {
+    let token = url.strip_prefix("airspace://pdf/")?.strip_suffix('/')?;
+    (token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit())).then_some(token)
+}
 
 pub fn page(url: &str) -> bool {
-    matches!(url, HOME | WELCOME) || settings_page(url)
+    matches!(url, HOME | WELCOME | HISTORY) || settings_page(url)
 }
 
 pub fn settings_page(url: &str) -> bool {
@@ -169,37 +262,44 @@ fn asset(url: &str) -> Option<(&'static str, &'static [u8])> {
     if page(url) {
         return Some(("text/html", include_bytes!("home.html")));
     }
+    if authorized_local(url) && pdf_token(url).is_some() {
+        return Some(("text/html", include_bytes!("pdf.html")));
+    }
+    if url == "airspace://pdf/pdf.mjs" {
+        return Some(("text/javascript", include_bytes!("assets/pdfjs/pdf.mjs")));
+    }
+    if url == "airspace://pdf/pdf.worker.mjs" {
+        return Some((
+            "text/javascript",
+            include_bytes!("assets/pdfjs/pdf.worker.mjs"),
+        ));
+    }
     let path = url.strip_prefix("airspace://")?;
     let (host, file) = path.split_once('/')?;
-    if !matches!(host, "home" | "settings" | "welcome") {
+    if !matches!(host, "home" | "settings" | "welcome" | "history") {
         return None;
-    }
-    if let Some(index) = file
-        .strip_prefix("wall-")
-        .and_then(|s| s.strip_suffix(".svg"))
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|i| (1..=10).contains(i))
-    {
-        const WALLPAPERS: [&[u8]; 10] = [
-            include_bytes!("assets/wall-01.svg") as &[u8],
-            include_bytes!("assets/wall-02.svg") as &[u8],
-            include_bytes!("assets/wall-03.svg") as &[u8],
-            include_bytes!("assets/wall-04.svg") as &[u8],
-            include_bytes!("assets/wall-05.svg") as &[u8],
-            include_bytes!("assets/wall-06.svg") as &[u8],
-            include_bytes!("assets/wall-07.svg") as &[u8],
-            include_bytes!("assets/wall-08.svg") as &[u8],
-            include_bytes!("assets/wall-09.svg") as &[u8],
-            include_bytes!("assets/wall-10.svg") as &[u8],
-        ];
-        return Some(("image/svg+xml", WALLPAPERS[index - 1]));
     }
     match file {
         "airspace.png" => Some(("image/png", include_bytes!("assets/airspace.png"))),
+        "fa-solid-900.woff2" => Some(("font/woff2", include_bytes!("assets/fa-solid-900.woff2"))),
         "hills.jpg" => Some(("image/jpeg", include_bytes!("assets/6566987.jpg"))),
         "sunset.jpg" => Some(("image/jpeg", include_bytes!("assets/15985736.jpg"))),
         "meadow.jpg" => Some(("image/jpeg", include_bytes!("assets/27600632.jpg"))),
         "wheat.jpg" => Some(("image/jpeg", include_bytes!("assets/34151777.jpg"))),
+        "pexels-20462573.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-20462573.jpg"))),
+        "pexels-14875844.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-14875844.jpg"))),
+        "pexels-11893882.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-11893882.jpg"))),
+        "pexels-29512276.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-29512276.jpg"))),
+        "pexels-15311343.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-15311343.jpg"))),
+        "pexels-953674.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-953674.jpg"))),
+        "pexels-4779645.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-4779645.jpg"))),
+        "pexels-18846473.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-18846473.jpg"))),
+        "pexels-2086265.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-2086265.jpg"))),
+        "pexels-13656656.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-13656656.jpg"))),
+        "pexels-16528838.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-16528838.jpg"))),
+        "pexels-13722038.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-13722038.jpg"))),
+        "pexels-13339611.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-13339611.jpg"))),
+        "pexels-33937284.jpg" => Some(("image/jpeg", include_bytes!("assets/pexels-33937284.jpg"))),
         _ => None,
     }
 }
@@ -209,7 +309,14 @@ wrap_scheme_handler_factory! {
     impl SchemeHandlerFactory {
         fn create(&self,_browser:Option<&mut Browser>,frame:Option<&mut Frame>,_scheme:Option<&CefString>,request:Option<&mut Request>)->Option<ResourceHandler>{
             let url=CefString::from(&request?.url()).to_string();
-            let (mime,bytes)=if let Some(data)=source(&url) {
+            let (mime,bytes)=if let Some(token)=url.strip_prefix("airspace://pdf/").and_then(|s|s.strip_suffix("/document")) {
+                let viewer=format!("airspace://pdf/{token}/");
+                if !authorized_local(&viewer) || CefString::from(&frame?.url()).to_string()!=viewer {return None;}
+                let source=PDFS.get()?.read().ok()?.get(token)?.clone();
+                let bytes:Arc<[u8]>=match source {PdfSource::File(path)=>fs::read(path).ok()?.into(),PdfSource::Bytes(bytes,_)=>bytes};
+                if bytes.len()>256*1024*1024 || !bytes.starts_with(b"%PDF-"){return None;}
+                ("application/pdf",Contents::Owned(bytes))
+            } else if let Some(data)=source(&url) {
                 ("text/plain",Contents::Owned(data))
             } else if url.split('?').next().is_some_and(|u|matches!(u,"airspace://home/photo"|"airspace://welcome/photo"|"airspace://settings/photo")){
                 if !page(&CefString::from(&frame?.url()).to_string()){return None}
@@ -258,6 +365,32 @@ wrap_resource_handler! {
 mod tests {
     use super::*;
     #[test]
+    fn local_pdf_is_authorized_only_after_explicit_open() {
+        let path =
+            std::env::temp_dir().join(format!("airspace-pdf-test-{}.pdf", std::process::id()));
+        fs::write(&path, b"%PDF-1.4\nexample").unwrap();
+        let viewer = authorize_local_file(&path).unwrap();
+        assert!(authorized_local(&viewer));
+        assert!(!authorized_local(
+            "airspace://pdf/00000000000000000000000000000000/"
+        ));
+        fs::remove_file(path).unwrap();
+    }
+    #[test]
+    fn remote_pdf_data_requires_a_pdf_header() {
+        assert!(
+            authorize_pdf_bytes(b"<html>not a pdf".to_vec(), "https://example.test/test.pdf")
+                .is_none()
+        );
+        assert!(
+            authorize_pdf_bytes(
+                b"%PDF-1.7\nexample".to_vec(),
+                "https://example.test/test.pdf"
+            )
+            .is_some()
+        );
+    }
+    #[test]
     fn wallpapers_are_raster_images() {
         assert_eq!(
             photo_type(include_bytes!("assets/6566987.jpg")),
@@ -267,19 +400,22 @@ mod tests {
         assert_eq!(photo_type(b"RIFF"), None);
     }
     #[test]
-    fn all_ten_illustrated_wallpapers_are_builtin_assets() {
-        for i in 1..=10 {
-            let url = format!("airspace://home/wall-{i:02}.svg");
+    fn replacement_photographs_are_builtin_assets() {
+        for id in [
+            "15311343", "953674", "4779645", "18846473", "2086265", "13656656", "16528838",
+            "13722038", "13339611", "33937284",
+        ] {
+            let url = format!("airspace://home/pexels-{id}.jpg");
             let (mime, data) = asset(&url).expect("wallpaper is bundled");
-            assert_eq!(mime, "image/svg+xml");
-            assert!(data.starts_with(b"<svg"));
+            assert_eq!(mime, "image/jpeg");
+            assert_eq!(photo_type(data), Some("image/jpeg"));
         }
-        assert!(asset("airspace://home/wall-11.svg").is_none());
+        assert!(asset("airspace://home/wall-01.svg").is_none());
     }
 
     #[test]
     fn internal_routes_are_exact() {
-        for url in [HOME, WELCOME, SETTINGS, ABOUT] {
+        for url in [HOME, WELCOME, SETTINGS, ABOUT, HISTORY] {
             assert_eq!(asset(url).unwrap().0, "text/html");
         }
         for url in [

@@ -58,7 +58,7 @@ unsafe extern "C" fn RunWinMain(
     }
     let cache_root = data_root.join("CEF");
     let settings = Settings {
-        command_line_args_disabled: 1,
+        command_line_args_disabled: 0,
         root_cache_path: CefString::from(cache_root.to_string_lossy().as_ref()),
         ..Default::default()
     };
@@ -141,11 +141,106 @@ fn register_default_browser() {
     for scheme in ["http", "https"] {
         write(&format!(r"{caps}\URLAssociations"), scheme, "AirspaceHTML");
     }
+    for extension in [".htm", ".html", ".xhtml", ".xht"] {
+        write(
+            &format!(r"{caps}\FileAssociations"),
+            extension,
+            "AirspaceHTML",
+        );
+    }
+    write(&format!(r"{caps}\FileAssociations"), ".pdf", "AirspacePDF");
     let progid = r"Software\Classes\AirspaceHTML";
     write(progid, "", "Airspace HTML Document");
     write(progid, "AppUserModelID", "Airspace.Browser");
     write(&format!(r"{progid}\DefaultIcon"), "", &icon);
     write(&format!(r"{progid}\shell\open\command"), "", &command);
+    let pdf = r"Software\Classes\AirspacePDF";
+    write(pdf, "", "Airspace PDF Document");
+    write(pdf, "AppUserModelID", "Airspace.Browser");
+    write(&format!(r"{pdf}\DefaultIcon"), "", &icon);
+    write(&format!(r"{pdf}\shell\open\command"), "", &command);
+}
+
+pub(super) fn open_default_apps() {
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            window: *mut std::ffi::c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    let url: Vec<u16> = "ms-settings:defaultapps"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        );
+    }
+}
+
+pub(super) fn choose_folder(owner: &cef::Window) -> Option<PathBuf> {
+    use cef::ImplWindow;
+    use std::ffi::c_void;
+    #[repr(C)]
+    struct BrowseInfo {
+        owner: *mut c_void,
+        root: *const c_void,
+        display: *mut u16,
+        title: *const u16,
+        flags: u32,
+        callback: *mut c_void,
+        param: isize,
+        image: i32,
+    }
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHBrowseForFolderW(info: *mut BrowseInfo) -> *mut c_void;
+        fn SHGetPathFromIDListW(item: *const c_void, path: *mut u16) -> i32;
+    }
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoTaskMemFree(value: *mut c_void);
+    }
+    let title: Vec<u16> = "Choose where to store Airspace AI files"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut display = [0u16; 260];
+    let mut info = BrowseInfo {
+        owner: owner.window_handle().0.cast(),
+        root: std::ptr::null(),
+        display: display.as_mut_ptr(),
+        title: title.as_ptr(),
+        flags: 0x0001 | 0x0040,
+        callback: std::ptr::null_mut(),
+        param: 0,
+        image: 0,
+    };
+    unsafe {
+        let item = SHBrowseForFolderW(&mut info);
+        if item.is_null() {
+            return None;
+        }
+        let mut path = [0u16; 260];
+        let ok = SHGetPathFromIDListW(item, path.as_mut_ptr()) != 0;
+        CoTaskMemFree(item);
+        if !ok {
+            return None;
+        }
+        let len = path.iter().position(|c| *c == 0).unwrap_or(path.len());
+        Some(PathBuf::from(String::from_utf16_lossy(&path[..len])))
+    }
 }
 
 #[repr(C)]

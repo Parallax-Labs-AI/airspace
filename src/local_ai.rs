@@ -34,6 +34,7 @@ const QUANTS: [(&str, u64); 3] = [
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Status {
+    Idle,
     Starting(String),
     Ready(&'static str),
     Disabled(String),
@@ -41,7 +42,7 @@ pub(super) enum Status {
 
 impl Default for Status {
     fn default() -> Self {
-        Self::Starting("Checking GPU for Airspace AI…".into())
+        Self::Idle
     }
 }
 
@@ -107,6 +108,16 @@ impl Drop for LocalAi {
 }
 
 impl LocalAi {
+    pub(super) fn idle(&self) {
+        let server = {
+            let mut state = self.state.lock().unwrap();
+            state.generation = state.generation.wrapping_add(1);
+            state.stopped = true;
+            state.status = Status::Idle;
+            state.server.take()
+        };
+        drop(server);
+    }
     pub(super) fn start(&self) {
         let generation = {
             let mut state = self.state.lock().unwrap();
@@ -942,6 +953,14 @@ fn google_search(query: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enabling_idle_ai_does_not_start_a_backend() {
+        let ai = LocalAi::default();
+        ai.idle();
+        assert!(matches!(ai.status(), Status::Idle));
+        assert!(ai.state.lock().unwrap().server.is_none());
+    }
 
     #[test]
     fn ai_permissions_limit_available_tools() {

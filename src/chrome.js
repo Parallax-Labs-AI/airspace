@@ -3,7 +3,7 @@ const pane = document.body.dataset.pane;
 const ui = document.querySelector('#ui');
 const icons = {
   about:'f05a', menu:'f142', back:'f060', forward:'f061', reload:'f2f9', new:'2b', close:'f00d', pin:'f08d',
-  web:'f0ac', search:'f002', home:'f1d8', workspace:'f5fd',
+  web:'f0ac', search:'f002', home:'f1d8', workspace:'f5fd', chevron:'f078',
   downloads:'f019', settings:'f1de', ai:'e2ca', devtools:'f121', address:'f0ac',
   enter:'f064', pause:'f04c', resume:'f04b', cancel:'f00d', file:'f15b', check:'f00c',
   attach:'f0c6', image:'f03e', actions:'f0a6', copy:'f0c5', collapse:'f2d1', expand:'f2d0', reset:'f2ea', secure:'f023', clear:'f2ed'
@@ -39,15 +39,21 @@ const sidebarScroll=el('div','sidebar-scroll'), pinnedGrid=el('div','pinned-grid
 pinnedGrid.setAttribute('aria-label','Pinned tabs');
 const pinnedDivider=el('div','pinned-divider');
 pinnedDivider.setAttribute('aria-hidden','true');
-sidebarScroll.append(pinnedGrid,pinnedDivider,tabs);
 const sideFooter=el('div','side-footer');
-const workspaceButton=button('workspace','Workspaces');
+const workspaceButton=button('workspace','Spaces');
+workspaceButton.classList.add('space-current');
+const spaceChevron=icon('chevron');spaceChevron.className='space-chevron';
+workspaceButton.append(el('span','space-current-name','Personal'),spaceChevron);
+const spaceSwitcher=el('div','space-switcher');
+spaceSwitcher.append(workspaceButton);
+sidebarScroll.append(pinnedGrid,pinnedDivider,spaceSwitcher,tabs);
 const workspacePanel=el('section','workspace-panel');
-workspacePanel.hidden=true;workspacePanel.setAttribute('aria-label','Workspaces');
+workspacePanel.hidden=true;workspacePanel.setAttribute('aria-label','Spaces');
+spaceSwitcher.append(workspacePanel);
 workspaceButton.setAttribute('aria-expanded','false');
-workspaceButton.onclick=()=>{workspacePanel.hidden=!workspacePanel.hidden;workspaceButton.setAttribute('aria-expanded',String(!workspacePanel.hidden));if(!workspacePanel.hidden)renderWorkspaces();};
-sideFooter.append(button('new','New tab','newThenPick'),workspaceButton,button('settings','Settings','settings'));
-strip.append(sidebarScroll,sideFooter,workspacePanel);
+workspaceButton.onclick=()=>{if(workspacePanel.hidden)openSpaces();else hideWorkspaces();};
+sideFooter.append(button('new','New tab','newThenPick'),button('settings','Settings','settings'));
+strip.append(sidebarScroll,sideFooter);
 function useFavicon(row, source, backup='') {
   if(!source)return;
   const fallback=row.firstChild;
@@ -76,6 +82,8 @@ function syncTabIcon(pick, row, t) {
 }
 function renderTabs(s) {
   const currentWorkspace=s.workspaceData?.workspaces.find(w=>w.id===s.workspaceData.active);
+  workspaceButton.querySelector('.space-current-name').textContent=currentWorkspace?.name||'Personal';
+  workspaceButton.title=workspaceButton.ariaLabel='Switch space · '+(currentWorkspace?.name||'Personal');
   const pinUrls=currentWorkspace?.pinned||[];
   const key=JSON.stringify([s.active,s.tabs,pinUrls,s.pinnedIcons,s.workspaceData?.active]);
   if(key===lastTabs)return;
@@ -167,33 +175,48 @@ function renderTabs(s) {
 }
 let workspaceEditing=false;
 function hideWorkspaces(){workspacePanel.hidden=true;workspaceButton.setAttribute('aria-expanded','false');workspaceEditing=false;}
+function openSpaces(){
+  workspacePanel.hidden=false;workspaceButton.setAttribute('aria-expanded','true');renderWorkspaces();
+}
 function renderWorkspaces(){
   if(!state?.workspaceData)return;
   workspaceEditing=false;workspacePanel.replaceChildren();
   const data=state.workspaceData,current=data.workspaces.find(w=>w.id===data.active);
   if(!current)return;
-  const heading=el('div','workspace-heading');heading.append(el('strong','','Workspaces'));
-  heading.append(button('close','Close workspaces',hideWorkspaces));workspacePanel.append(heading);
+  const heading=el('div','workspace-heading');heading.append(el('strong','','Spaces'));
+  heading.append(button('close','Close spaces',hideWorkspaces));workspacePanel.append(heading);
   const list=el('div','workspace-list');
   for(const w of data.workspaces){
+    const row=el('div','space-row');
     const item=button('',w.name,()=>{if(w.id!==data.active){hideWorkspaces();send('workspaceSwitch',w.id)}},'',w.name);
     if(w.id===data.active)item.setAttribute('aria-current','true');
-    list.append(item);
+    row.append(item);
+    if(data.workspaces.length>1){
+      const remove=button('clear','Delete '+w.name,()=>{
+        if(row.querySelector('.space-confirm'))return;
+        const confirm=el('div','space-confirm');confirm.setAttribute('role','group');confirm.setAttribute('aria-label','Confirm deleting '+w.name);
+        confirm.append(el('span','','Delete this space and close its tabs?'));
+        const cancel=button('','Cancel',()=>confirm.remove(),'','Cancel');
+        const accept=button('','Confirm deletion',()=>{hideWorkspaces();send('workspaceDelete',w.id)},'','Delete');
+        accept.classList.add('danger');confirm.append(cancel,accept);row.append(confirm);cancel.focus();
+      });remove.classList.add('space-delete');row.append(remove);
+    }
+    list.append(row);
   }
   workspacePanel.append(list);
-  const add=button('new','Create workspace',()=>{hideWorkspaces();send('workspaceCreate')},'','New workspace');
+  const add=button('new','Create space',()=>{hideWorkspaces();send('workspaceCreate')},'','New space');
   add.classList.add('workspace-add');workspacePanel.append(add);
-  const edit=button('settings','Customize this workspace',()=>showWorkspaceEditor(current),'','Customize');
+  const edit=button('settings','Customize this space',()=>showWorkspaceEditor(current),'','Customize');
   edit.classList.add('workspace-edit');workspacePanel.append(edit);
 }
 window.airspaceOpenWorkspaces=()=>{
   if(pane!=='side')return;
-  workspacePanel.hidden=false;workspaceButton.setAttribute('aria-expanded','true');renderWorkspaces();
+  openSpaces();
   workspacePanel.querySelector('button')?.focus();
 };
 function showWorkspaceEditor(current){
   workspaceEditing=true;workspacePanel.replaceChildren();
-  const header=el('div','workspace-heading');header.append(button('back','Back to workspaces',renderWorkspaces),el('strong','','Customize'));workspacePanel.append(header);
+  const header=el('div','workspace-heading');header.append(button('back','Back to spaces',renderWorkspaces),el('strong','','Customize space'));workspacePanel.append(header);
   const form=el('form','workspace-form');
   function field(label,value,multiline=false){
     const wrapper=el('label','workspace-field');wrapper.append(el('span','',label));
@@ -201,7 +224,7 @@ function showWorkspaceEditor(current){
     if(multiline){input.rows=3;input.spellcheck=false}else input.maxLength=2048;
     wrapper.append(input);form.append(wrapper);return input;
   }
-  const name=field('Name',current.name);name.maxLength=48;name.placeholder='Workspace name';
+  const name=field('Name',current.name);name.maxLength=48;name.placeholder='Space name';
   const themeLabel=el('span','workspace-label','Theme');form.append(themeLabel);
   const choices=el('div','workspace-choices');let theme=current.theme;
   for(const [value,text] of [[0,'Dark'],[1,'Light']]){
@@ -215,9 +238,11 @@ function showWorkspaceEditor(current){
     const choice=button('','Accent '+(value+1),()=>{accent=value;for(const b of accents.children)b.setAttribute('aria-pressed',String(Number(b.dataset.value)===accent))});
     choice.type='button';choice.dataset.value=value;choice.style.setProperty('--swatch',color);choice.setAttribute('aria-pressed',String(value===accent));accents.append(choice);
   });
+  const customColor=el('input','space-color');customColor.type='color';customColor.value='#'+(current.customAccent??0xb0dc86).toString(16).padStart(6,'0');customColor.setAttribute('aria-label','Custom space accent');
+  customColor.oninput=()=>{accent=5;for(const b of accents.querySelectorAll('button'))b.setAttribute('aria-pressed','false')};accents.append(customColor);
   form.append(accents);
   const wallpaperLabel=el('span','workspace-label','Wallpaper');form.append(wallpaperLabel);
-  const wallpaperNames=['Daily fields','Rolling hills','Sunset','Alpine meadow','Golden wheat','Plain','My photo','Dawn Ridge','Quiet Coast','Desert Glow','Pine Valley','Moonlit Peaks','Lavender Hills','Amber Dunes','Misty Fjord','Rose Horizon','Emerald Lake'];
+  const wallpaperNames=['Daily fields','Rolling hills','Sunset','Alpine meadow','Golden wheat','Plain','My photo','Quiet Mountains','Mountain Tree','Mountain Peaks','Lake Reflection','Misty Mountains','Sunlit Forest','Sunset Hills','Desert Dunes','Mountain Path','Golden Countryside','Alpine Forest','Coastal Sunset','Irish Lake','Mountain Reflection'];
   let wallpaper=current.wallpaper;
   const wallpaperButton=button('', 'Change wallpaper',()=>{
     wallpaper=(wallpaper+1)%wallpaperNames.length;if(wallpaper===6&&!state.hasPhoto)wallpaper=7;wallpaperButton.querySelector('span').textContent=wallpaperNames[wallpaper];
@@ -230,9 +255,9 @@ function showWorkspaceEditor(current){
   pinToggle.append(pinCheck,el('span','','Open pinned sites on startup'));form.append(pinToggle);
   const startup=field('Open on startup',current.startup.join('\n'),true);
   const error=el('p','workspace-error');error.setAttribute('role','alert');form.append(error);
-  const actions=el('div','workspace-actions');const save=button('check','Save workspace',()=>{},'','Save');save.type='submit';actions.append(save);
+  const actions=el('div','workspace-actions');const save=button('check','Save space',()=>{},'','Save');save.type='submit';actions.append(save);
   if(state.workspaceData.workspaces.length>1){
-    const remove=button('close','Delete workspace',()=>{if(remove.dataset.confirm==='1'){hideWorkspaces();send('workspaceDelete')}else{remove.dataset.confirm='1';remove.title='Confirm deletion';remove.querySelector('span').textContent='Confirm delete'}},'','Delete');
+    const remove=button('close','Delete space',()=>{if(remove.dataset.confirm==='1'){hideWorkspaces();send('workspaceDelete',current.id)}else{remove.dataset.confirm='1';remove.title='Confirm deletion';remove.querySelector('span').textContent='Confirm delete'}},'','Delete');
     remove.type='button';actions.append(remove);
   }
   form.append(actions);workspacePanel.append(form);
@@ -242,7 +267,7 @@ function showWorkspaceEditor(current){
     const parse=value=>value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
     const homeValue=valid(home.value.trim()||'airspace://home/'),pinValues=parse(pins.value),startupValues=parse(startup.value);
     if(!name.value.trim()||!homeValue||[...pinValues,...startupValues].some(url=>!valid(url)||valid(url)==='airspace://home/')||pinValues.length>24||startupValues.length>24){error.textContent='Enter a name and valid http or https addresses (up to 24 per list).';return;}
-    const updated={...current,name:name.value.trim(),theme,accent,wallpaper,openPinnedOnStartup:pinCheck.checked,home:homeValue,pinned:[...new Set(pinValues.map(valid))],startup:[...new Set(startupValues.map(valid))]};
+    const updated={...current,name:name.value.trim(),theme,accent,customAccent:parseInt(customColor.value.slice(1),16),wallpaper,openPinnedOnStartup:pinCheck.checked,home:homeValue,pinned:[...new Set(pinValues.map(valid))],startup:[...new Set(startupValues.map(valid))]};
     hideWorkspaces();send('workspaceSave',JSON.stringify(updated));
   };
 }
@@ -286,7 +311,7 @@ function paintGlass(s){
   const now=new Date();
   const day=Math.floor(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())/86400000);
   const daily=(day%2)+2*(Math.imul(Math.floor(day/2),0x9e3779b1)>>>31);
-  const colors=s.wallpaper===5||s.wallpaper===6?null:wallpaperColors[s.wallpaper>=7?s.wallpaper-3:s.wallpaper>0&&s.wallpaper<5?s.wallpaper-1:daily];
+  const colors=s.surfaceStyle===1||s.wallpaper===5||s.wallpaper===6?null:wallpaperColors[s.wallpaper>=7?s.wallpaper-3:s.wallpaper>0&&s.wallpaper<5?s.wallpaper-1:daily];
   const key=JSON.stringify(colors);
   if(key===previousGlass)return;
   previousGlass=key;
@@ -305,18 +330,18 @@ function paintSidebar(s){
   const now=new Date();
   const day=Math.floor(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())/86400000);
   const daily=(day%2)+2*(Math.imul(Math.floor(day/2),0x9e3779b1)>>>31);
-  const colors=s.wallpaper===5||s.wallpaper===6?null:wallpaperColors[s.wallpaper>=7?s.wallpaper-3:s.wallpaper>0&&s.wallpaper<5?s.wallpaper-1:daily];
+  const colors=s.surfaceStyle===1||s.wallpaper===5||s.wallpaper===6?null:wallpaperColors[s.wallpaper>=7?s.wallpaper-3:s.wallpaper>0&&s.wallpaper<5?s.wallpaper-1:daily];
   const base=parseInt(s.frame.slice(1),16);
   const shade=(color)=>{
     if(!colors)return s.frame.slice(1);
-    const alpha=s.theme===0?.42:.24;
+    const alpha=s.surfaceStyle===2?(s.theme===0?.42:.24):(s.theme===0?.22:.14);
     const brightness=s.theme===0?.62:1;
     return [16,8,0].map(shift=>{
       const b=(base>>shift)&255, c=(color>>shift)&255;
       return Math.round(b*(1-alpha)+c*brightness*alpha).toString(16).padStart(2,'0');
     }).join('');
   };
-  const top=shade(colors?.[5]??base), bottom=shade(colors?.[23]??base);
+  const top=shade(colors?.[5]??base), bottom=s.sidebarFinish===1?top:shade(colors?.[23]??base);
   document.body.style.setProperty('--side-top','#'+top);
   document.body.style.setProperty('--side-bottom','#'+bottom);
   const key=top+','+bottom;
@@ -391,7 +416,7 @@ function menu(s){
     ],
     [
       ['reload','Reload','Ctrl+R'],['downloads','Downloads','Ctrl+J'],
-      ['ai',s.aiAvailable?'Airspace AI':'Airspace AI status','Ctrl+Shift+J'],
+      ...(s.aiAvailable?[['ai','Airspace AI','Ctrl+Shift+J']]:[]),
       ...(s.aiAvailable&&/^https?:/.test(s.address)?[['ai','Summarize this page','','aiPage','Summarize this page']]:[]),
       ['devtools','Developer tools','F12']
     ],
@@ -406,6 +431,24 @@ function menu(s){
     }
   });
 }
+function contextMenu(items){
+  ui.replaceChildren();ui.setAttribute('role','menu');
+  for(const entry of items||[]){
+    if(entry.separator){ui.append(el('hr','context-divider'));continue;}
+    if(entry.heading){const heading=el('div','context-heading',entry.label);heading.style.paddingLeft=(12+entry.depth*12)+'px';ui.append(heading);continue;}
+    const row=button('',entry.label,'contextChoose',entry.id,entry.label);row.classList.add('context-item');row.disabled=!entry.enabled;row.setAttribute('role','menuitem');row.style.paddingLeft=(12+entry.depth*12)+'px';
+    if(entry.checked)row.prepend(el('span','context-check','✓'));
+    if(entry.shortcut)row.append(el('small','context-shortcut',entry.shortcut));
+    ui.append(row);
+  }
+}
+if(pane==='context')document.addEventListener('contextmenu',event=>event.preventDefault());
+if(pane==='context')document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();send('contextDismiss');return;}
+  if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+  const rows=[...ui.querySelectorAll('button:not(:disabled)')];if(!rows.length)return;event.preventDefault();
+  let i=rows.indexOf(document.activeElement);i=event.key==='Home'?0:event.key==='End'?rows.length-1:(i+(event.key==='ArrowDown'?1:-1)+rows.length)%rows.length;rows[i].focus();
+});
 const engines={DuckDuckGo:'https://duckduckgo.com/?q=',Google:'https://www.google.com/search?q=',
   Bing:'https://www.bing.com/search?q=',Brave:'https://search.brave.com/search?q='};
 function destination(input,engine) {
@@ -528,18 +571,37 @@ if(pane==='picker'){
     }
   };
 }
-const inspectorSlider=el('input','inspector-width');
 if(pane==='inspector-controls'){
-  inspectorSlider.type='range';
-  inspectorSlider.min='300';
-  inspectorSlider.max='720';
-  inspectorSlider.step='10';
-  inspectorSlider.ariaLabel='Inspector width';
-  inspectorSlider.onchange=()=>send('inspectorWidth',inspectorSlider.value);
-  const header=el('div','inspector-header');
-  header.append(icon('devtools'),el('strong','','Inspector'),el('small','','Width'),inspectorSlider,
-    button('close','Close Inspector','inspectorClose'));
-  ui.append(header);
+  const divider=el('div','inspector-divider');
+  divider.tabIndex=0;
+  divider.setAttribute('role','separator');
+  divider.setAttribute('aria-orientation','vertical');
+  divider.setAttribute('aria-label','Resize developer tools');
+  let drag=null;
+  divider.onpointerdown=e=>{
+    if(e.button!==0)return;
+    e.preventDefault();
+    drag={x:e.screenX,width:state?.inspectorWidth||460};
+    divider.setPointerCapture(e.pointerId);
+  };
+  divider.onpointermove=e=>{
+    if(drag)send('inspectorWidth',Math.round(drag.width+drag.x-e.screenX));
+  };
+  const finish=()=>{if(drag){drag=null;send('inspectorWidthSave');}};
+  divider.onpointerup=finish;
+  divider.onpointercancel=finish;
+  divider.onlostpointercapture=finish;
+  divider.onkeydown=e=>{
+    if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
+    e.preventDefault();
+    send('inspectorWidth',(state?.inspectorWidth||460)+(e.key==='ArrowLeft'?10:-10));
+    send('inspectorWidthSave');
+  };
+  ui.append(divider);
+}
+if(pane==='inspector-header'){
+  const close=button('close','Close developer tools','inspectorClose');
+  ui.append(close);
 }
 
 const statusLine=el('p');
@@ -648,6 +710,9 @@ window.airspaceUpdate=s=>{
   document.body.style.setProperty('--frame',s.frame);
   paintGlass(s);
   document.body.style.setProperty('--accent',s.accent);
+  window.__airspaceSetAccent?.(s.accent);
+  const accentRgb=parseInt(s.accent.slice(1),16),accentLight=((accentRgb>>16)*299+((accentRgb>>8)&255)*587+(accentRgb&255)*114)/1000;
+  document.body.style.setProperty('--accent-text',accentLight>150?'#17251d':'#ffffff');
   document.body.classList.toggle('compact',s.compact);
   document.body.dataset.theme=s.theme;
   document.body.dataset.uiText=s.uiText;
@@ -663,8 +728,8 @@ window.airspaceUpdate=s=>{
     if(!old){if(s.pickerVisible)window.airspaceFocus('address');}
     else if(old.aiAvailable!==s.aiAvailable||JSON.stringify(old.tabs)!==JSON.stringify(s.tabs))suggestions();
   }
-  if(pane==='inspector-controls'&&document.activeElement!==inspectorSlider)inspectorSlider.value=s.inspectorWidth;
-  if(pane==='menu'&&!old)menu(s);
+  if(pane==='menu'&&(!old||old.aiAvailable!==s.aiAvailable||old.active!==s.active))menu(s);
+  if(pane==='context'&&JSON.stringify(old?.contextItems)!==JSON.stringify(s.contextItems))contextMenu(s.contextItems);
   if(pane==='downloads'&&JSON.stringify(old?.items)!==JSON.stringify(s.items))transfers(s.items);
   if(pane==='assistant'){
     const ai=s.ai;
